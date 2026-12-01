@@ -27,7 +27,7 @@ Reports are handled on a best-effort basis.
   workflow attests the four binaries, the four checksum files, and the staged
   `run.sh`, tying them to the release workflow and the tagged commit. Verify
   with `gh attestation verify <asset> --repo johnnymayodev/agents`;
-  see [Verify a release](README.md#verify-a-release). Releases published before
+  see [Releases and security](README.md#releases-and-security). Releases published before
   attestations were added, and older releases without a `run.sh` asset, have no
   attestation.
 - **The cache is a local-user boundary.** `run.sh` forces the per-version cache

@@ -1,14 +1,14 @@
 Link plan:
   Create these symlinks (creating missing parent directories if needed):
-    ~/.agents/skills/synced -> ~/.global-agents/skills/synced
-    ~/.cursor/skills/synced -> ~/.global-agents/skills/synced
-    ~/.config/opencode/skills/synced -> ~/.global-agents/skills/synced
-    ~/.pi/agent/skills/synced -> ~/.global-agents/skills/synced
-    ~/.omp/agent/skills/synced -> ~/.global-agents/skills/synced
-    ~/.grok/skills/synced -> ~/.global-agents/skills/synced
-    ~/.hermes/skills/synced -> ~/.global-agents/skills/synced
-    ~/.config/muse/skills/synced -> ~/.global-agents/skills/synced
-    ~/.gemini/config/skills/synced -> ~/.global-agents/skills/synced
+    ~/.agents/skills/synced -> ~/.global-agents/skills/global/synced
+    ~/.cursor/skills/synced -> ~/.global-agents/skills/global/synced
+    ~/.config/opencode/skills/synced -> ~/.global-agents/skills/global/synced
+    ~/.pi/agent/skills/synced -> ~/.global-agents/skills/global/synced
+    ~/.omp/agent/skills/synced -> ~/.global-agents/skills/global/synced
+    ~/.grok/skills/synced -> ~/.global-agents/skills/global/synced
+    ~/.hermes/skills/synced -> ~/.global-agents/skills/global/synced
+    ~/.config/muse/skills/synced -> ~/.global-agents/skills/global/synced
+    ~/.gemini/config/skills/synced -> ~/.global-agents/skills/global/synced
   Unavailable skill/harness pairs:
     ~/.claude/skills/synced: Claude reserves the name "synced" for skills synced from claude.ai
   Existing files and unrelated symlinks will not be overwritten.

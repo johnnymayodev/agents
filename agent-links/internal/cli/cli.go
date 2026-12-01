@@ -226,7 +226,7 @@ func launchFlow(ctx harness.Context, p ui.Prompter, showAll bool) error {
 func launchFlowPlain(ctx harness.Context, p ui.Prompter, showAll bool) error {
 	fmt.Fprintln(p.Out, "What do you want to manage?")
 	for {
-		choice, ok := p.Ask("Choose: [1] global instructions (AGENTS.md)  [2] global skills (SKILL.md)  [q] cancel: ")
+		choice, ok := p.Ask("Choose: [1] global instructions (AGENTS.global.md)  [2] global skills (SKILL.md)  [q] cancel: ")
 		if !ok {
 			fmt.Fprintln(p.Out, "Cancelled. No changes made.")
 			return nil

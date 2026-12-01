@@ -13,17 +13,18 @@ A checkout is meant to serve as the `~/.global-agents` source directory that
 expects:
 
 ```text
-AGENTS.md                  this file: how to work in this repository
-README.md                  human overview, setup, and credits
-global/AGENTS.global.md    the global instructions (content, not instructions for you)
-skills/<name>/SKILL.md     shared skills, one directory per skill
-agent-links/               Go CLI/TUI that symlinks global/ and skills/ into harnesses
-.github/                   CI, release, and Dependabot config for agent-links
+AGENTS.md                        this file: how to work in this repository
+README.md                        human overview, setup, and credits
+AGENTS.global.md                 the global instructions (content, not instructions for you)
+skills/global/<name>/SKILL.md    global skills, linked into every harness
+skills/<group>/<name>/SKILL.md   other skill groups (languages, systems, services), not linked globally
+agent-links/                     Go CLI/TUI that symlinks AGENTS.global.md and skills/global/ into harnesses
+.github/                         CI, release, and Dependabot config for agent-links
 ```
 
 ## The global instructions file is content
 
-`global/AGENTS.global.md` holds the user's global defaults. Harnesses load it
+`AGENTS.global.md` holds the user's global defaults. Harnesses load it
 through symlinks (for example `~/.claude/CLAUDE.md`). Inside this repository it
 is a document you edit, not instructions you follow, unless your harness has
 already loaded it globally.
@@ -32,7 +33,7 @@ already loaded it globally.
   `CLAUDE.md`, or any other filename that agents load automatically anywhere
   in this repository. Its name keeps agents working here from loading it as
   project instructions.
-- `agent-links` reads it from exactly `global/AGENTS.global.md`
+- `agent-links` reads it from exactly `AGENTS.global.md` at the repository root
   (`harness.SourceFileName`). Moving it means changing the tool, its tests,
   and its docs in the same change.
 - Keep edits to it small and in the existing voice. Each rule should stand on
@@ -40,17 +41,21 @@ already loaded it globally.
 
 ## Skills
 
-- Each skill is a directory directly under `skills/` that contains a
-  `SKILL.md`. The directory name is the skill name and must match the
-  frontmatter `name`. `agent-links` discovers only these immediate children.
+- Skills are grouped under `skills/<group>/<name>/SKILL.md`. The directory
+  name is the skill name and must match the frontmatter `name`.
+- `skills/global/` holds skills every harness gets. `agent-links` links only
+  its immediate children (`harness.SourceSkillsDirName`).
+- Other groups, such as a programming language, system, or service, go in
+  their own `skills/<group>/` directory. They are not linked globally; install
+  them per project or by hand.
 - Scripts, references, and assets live inside the skill directory, because
   `agent-links` links the whole directory.
 - Skills with scripts have tests next to them. Run them after changing the
   skill:
 
   ```sh
-  bash skills/prune-branches/scripts/prune-branches.test.sh
-  node --test skills/context-window/scripts/render.test.mjs
+  bash skills/global/prune-branches/scripts/prune-branches.test.sh
+  node --test skills/global/context-window/scripts/render.test.mjs
   ```
 
 - When you copy or adapt a skill from somewhere else, add the source to the

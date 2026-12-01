@@ -11,16 +11,18 @@ The shared source lives under the user's home directory:
 
 ```text
 ~/<harness.SourceDirName>/
-├── global/AGENTS.global.md      (harness.SourceFileName)
-└── skills/<skill-name>/SKILL.md
+├── AGENTS.global.md                     (harness.SourceFileName)
+└── skills/global/<skill-name>/SKILL.md  (harness.SourceSkillsDirName)
 ```
 
 `harness.SourceDirName` is currently `".global-agents"`, so normal installs use
 `~/.global-agents`. The layout mirrors the monorepo root so a checkout can be the
 source directory; the instructions file is deliberately not named `AGENTS.md`
-so agents working in that checkout don't load it. Links made by 0.5.x to the old
-`~/.global-agents/AGENTS.md` are not recognized as managed (a deliberate clean
-break). Every path is resolved from the absolute `HOME` the CLI
+so agents working in that checkout don't load it. Only `skills/global/` is
+linked; sibling directories under `skills/` hold skills that are not installed
+globally. Links made by 0.5.x to the old `~/.global-agents/AGENTS.md` and
+`~/.global-agents/skills/<name>` are not recognized as managed (a deliberate
+clean break). Every path is resolved from the absolute `HOME` the CLI
 receives.
 
 Each instructions file and each skill directory is linked individually. The
@@ -134,7 +136,7 @@ throwaway directory:
 
 ```sh
 tmp="$(mktemp -d)"
-mkdir -p "$tmp/.global-agents/global"
+mkdir -p "$tmp/.global-agents/skills/global"
 HOME="$tmp" go run ./cmd/agent-links --all
 ```
 
@@ -143,7 +145,7 @@ without applying changes. The code has no external runtime dependency.
 
 ## Testing
 
-Run the same checks as CI from the repository root:
+Run the same checks as CI from `agent-links/`:
 
 ```sh
 gofmt -l .          # must print nothing
@@ -152,7 +154,7 @@ go test ./...
 go build ./...
 ```
 
-CI runs those steps on `ubuntu-latest` and `macos-15`. A separate job
+CI runs those steps on `ubuntu-24.04` and `macos-15`. A separate job
 cross-builds all four release targets, checks each binary's architecture with
 `file`, and verifies the generated checksum files.
 

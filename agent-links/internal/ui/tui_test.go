@@ -956,7 +956,7 @@ func TestConfirmModel(t *testing.T) {
 		var plan strings.Builder
 		plan.WriteString("Link plan:")
 		for i := 1; i <= 30; i++ {
-			fmt.Fprintf(&plan, "\n    ~/target-%02d -> ~/.global-agents/global/AGENTS.global.md", i)
+			fmt.Fprintf(&plan, "\n    ~/target-%02d -> ~/.global-agents/AGENTS.global.md", i)
 		}
 		m := NewConfirmModel(plan.String())
 		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})

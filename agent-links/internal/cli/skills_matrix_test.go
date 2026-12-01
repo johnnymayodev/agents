@@ -13,7 +13,7 @@ func TestMatrixPlanCellsPreservesUnavailable(t *testing.T) {
 		Skill:       "synced",
 		HarnessID:   h.ID,
 		HarnessName: h.Name,
-		Source:      "/home/.global-agents/skills/synced",
+		Source:      "/home/.global-agents/skills/global/synced",
 		Target:      "/home/.claude/skills/synced",
 		State:       harness.Absent,
 		Unavailable: "matrix-only policy",

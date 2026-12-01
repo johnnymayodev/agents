@@ -7,8 +7,9 @@ the tool that links them into every harness.
 
 | Path                                       | What it is                                                                  |
 | ------------------------------------------ | --------------------------------------------------------------------------- |
-| [`global/AGENTS.global.md`](global/AGENTS.global.md) | My global instructions for every agent and harness                |
-| [`skills/`](skills)                        | Shared skills, one `<name>/SKILL.md` directory each                         |
+| [`AGENTS.global.md`](AGENTS.global.md)     | My global instructions for every agent and harness                          |
+| [`skills/global/`](skills/global)          | Global skills, one `<name>/SKILL.md` directory each, installed everywhere   |
+| [`skills/`](skills)                        | Other skill groups (for example per language or service), not installed globally |
 | [`agent-links/`](agent-links)              | Go CLI/TUI that symlinks the instructions and skills into each harness      |
 | [`AGENTS.md`](AGENTS.md)                   | Instructions for agents working on this repository                         |
 
@@ -32,18 +33,18 @@ Already keep it somewhere else? Symlink it instead:
 ln -s /path/to/agents ~/.global-agents
 ```
 
-Then run `agent-links` to link `global/AGENTS.global.md` and the skills into
+Then run `agent-links` to link `AGENTS.global.md` and the global skills into
 your harnesses. See [`agent-links/README.md`](agent-links/README.md) for
 installation, commands, and supported harnesses. To update, `git pull` in the
 checkout. The links point into it, so changes apply right away.
 
 ### Without agent-links
 
-- **Instructions:** copy `global/AGENTS.global.md` to wherever your harness
+- **Instructions:** copy `AGENTS.global.md` to wherever your harness
   reads global instructions (for example `~/.claude/CLAUDE.md` or
   `~/.codex/AGENTS.md`). To use the defaults in one project, append the file to
   that project's `AGENTS.md`.
-- **Skills:** copy any `skills/<name>` directory into your harness's skills
+- **Skills:** copy any `skills/<group>/<name>` directory into your harness's skills
   directory.
 
 ## Credits

@@ -226,7 +226,7 @@ type Review struct {
 type Mode int
 
 const (
-	// ModeInstructions manages the shared AGENTS.md file.
+	// ModeInstructions manages the shared AGENTS.global.md file.
 	ModeInstructions Mode = iota
 	// ModeSkills manages the shared skills directory.
 	ModeSkills
@@ -507,7 +507,7 @@ const (
 // modeMenuItems are the launch choices; the indexes matter, the 1/2/q
 // accelerators map onto them.
 var modeMenuItems = []string{
-	"Manage global instructions (AGENTS.md)",
+	"Manage global instructions (AGENTS.global.md)",
 	"Manage global skills (SKILL.md)",
 	"Cancel",
 }

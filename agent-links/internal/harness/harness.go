@@ -17,10 +17,15 @@ import (
 // outside every harness directory and outside the XDG config home.
 const SourceDirName = ".global-agents"
 
-// SourceFileName is the shared instructions file, relative to SourceDirName.
-// It is not named AGENTS.md so that agents working in a checkout of the source
+// SourceFileName is the shared instructions file inside SourceDirName. It is
+// not named AGENTS.md so that agents working in a checkout of the source
 // repository do not load the global instructions as project instructions.
-var SourceFileName = filepath.Join("global", "AGENTS.global.md")
+const SourceFileName = "AGENTS.global.md"
+
+// SourceSkillsDirName is the shared skills directory, relative to
+// SourceDirName. Only these global skills are linked into harnesses; sibling
+// directories under skills/ hold skills that are not installed globally.
+var SourceSkillsDirName = filepath.Join("skills", "global")
 
 // Harness is one supported AI coding harness and where it reads its global
 // instructions and skills from.
@@ -88,7 +93,7 @@ func BuildContext(lookup LookupEnv, cwd string) (Context, error) {
 
 	sourceDir := filepath.Join(home, SourceDirName)
 	sourceFile := filepath.Join(sourceDir, SourceFileName)
-	sourceSkillsDir := filepath.Join(sourceDir, "skills")
+	sourceSkillsDir := filepath.Join(sourceDir, SourceSkillsDirName)
 	codexHome := absoluteFrom(envOr("CODEX_HOME", filepath.Join(home, ".codex")), cwd)
 	hermesHome := absoluteFrom(envOr("HERMES_HOME", filepath.Join(home, ".hermes")), cwd)
 	configHome := filepath.Join(home, ".config")

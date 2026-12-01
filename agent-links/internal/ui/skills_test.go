@@ -78,7 +78,7 @@ func TestLaunchModeMenu(t *testing.T) {
 			t.Fatalf("step = %v, want mode", m.step)
 		}
 		view := viewText(m)
-		for _, want := range []string{"What do you want to manage?", "Manage global instructions (AGENTS.md)", "Manage global skills (SKILL.md)", "Cancel"} {
+		for _, want := range []string{"What do you want to manage?", "Manage global instructions (AGENTS.global.md)", "Manage global skills (SKILL.md)", "Cancel"} {
 			if !strings.Contains(flatText(m), want) && !strings.Contains(view, want) {
 				t.Errorf("mode view missing %q:\n%s", want, view)
 			}

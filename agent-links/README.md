@@ -5,21 +5,24 @@ the global locations of supported AI coding harnesses:
 
 ```text
 ~/.global-agents/
-├── global/AGENTS.global.md
-└── skills/<skill-name>/SKILL.md
+├── AGENTS.global.md
+└── skills/global/<skill-name>/SKILL.md
 ```
 
 This matches the layout of the [agents](../README.md) repository, so a checkout
 of it can serve as `~/.global-agents`. The instructions file is not named
 `AGENTS.md`, so agents working in that checkout don't load it as project
-instructions.
+instructions. Only `skills/global/` is linked; other directories under
+`skills/` hold skills that are not installed globally.
 
 Links are per file and per skill. Existing files, directories, and unrelated
 symlinks are never overwritten.
 
-> **Upgrading from 0.5.x:** earlier versions linked `~/.global-agents/AGENTS.md`.
-> Run `agent-links unlink` with the old version first, move the file to
-> `~/.global-agents/global/AGENTS.global.md`, then link again. Otherwise the new
+> **Upgrading from 0.5.x:** earlier versions linked `~/.global-agents/AGENTS.md`
+> and `~/.global-agents/skills/<name>`. Run `agent-links unlink` and
+> `agent-links skills` (clearing every link) with the old version first, move
+> the files to `~/.global-agents/AGENTS.global.md` and
+> `~/.global-agents/skills/global/<name>`, then link again. Otherwise the new
 > version reports the old links as unrelated symlinks and leaves them alone.
 
 ## Run
@@ -37,7 +40,7 @@ Swap `main` for a tag or commit SHA to pin the script.
 No Go required. Download the release binary into `~/.local/bin`:
 
 ```sh
-tag=v0.5.3   # latest release tag
+tag=vX.Y.Z   # a tag from https://github.com/johnnymayodev/agents/releases
 ```
 
 ```sh
@@ -104,7 +107,7 @@ agent-links --version                print the version
 - `--list` and `skills --list` are read-only and scriptable.
 - Removing links requires a terminal.
 - Instructions and skills are independent; skills mode never creates
-  `global/AGENTS.global.md`.
+  `AGENTS.global.md`.
 - `HOME` must be absolute.
 
 | Screen        | Keys                                                                       |
@@ -142,8 +145,9 @@ require a typed `yes` to apply.
 
 ## Skills
 
-- A skill is an immediate child directory (or symlink to one) containing a
-  regular `SKILL.md`; the basename is the name.
+- A skill is an immediate child directory of `~/.global-agents/skills/global/`
+  (or a symlink to one) containing a regular `SKILL.md`; the basename is the
+  name. Other directories under `skills/` are ignored.
 - The whole directory is linked, so scripts, references, and assets come along.
 - Frontmatter is not parsed; each harness validates its own metadata.
 - Conflict cells (`!`) are never overwritten; unavailable pairs (`–`) show a

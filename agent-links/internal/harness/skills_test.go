@@ -11,7 +11,7 @@ func TestBuildContextSkillsPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
-	if ctx.SourceSkillsDir != "/home/user/.global-agents/skills" {
+	if ctx.SourceSkillsDir != "/home/user/.global-agents/skills/global" {
 		t.Errorf("SourceSkillsDir = %q", ctx.SourceSkillsDir)
 	}
 
@@ -206,7 +206,7 @@ func TestVisibleSkillsCountsRelativeManagedLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Relative links are resolved against the skills directory before comparing.
-	relative := filepath.Join("..", "..", ".global-agents", "skills", "git-release")
+	relative := filepath.Join("..", "..", ".global-agents", "skills", "global", "git-release")
 	if err := os.Symlink(relative, filepath.Join(codexSkills, "git-release")); err != nil {
 		t.Fatal(err)
 	}

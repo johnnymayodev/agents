@@ -239,7 +239,7 @@ func sourceAndUntouchedTarget(t *testing.T, home string) {
 
 func writeSkills(t *testing.T, home string) {
 	t.Helper()
-	root := filepath.Join(home, harness.SourceDirName, "skills")
+	root := filepath.Join(home, harness.SourceDirName, harness.SourceSkillsDirName)
 	for _, name := range []string{"git-release", "pdf-tools", "synced"} {
 		mustMkdirAll(t, filepath.Join(root, name))
 		mustWriteFile(t, filepath.Join(root, name, "SKILL.md"), "# "+name+"\n")
@@ -253,7 +253,7 @@ func skillsWithManagedLink(t *testing.T, home string) {
 	writeSkills(t, home)
 	mustMkdirAll(t, filepath.Join(home, ".config", "opencode", "skills"))
 	mustSymlink(t,
-		filepath.Join(home, harness.SourceDirName, "skills", "git-release"),
+		filepath.Join(home, harness.SourceDirName, harness.SourceSkillsDirName, "git-release"),
 		filepath.Join(home, ".config", "opencode", "skills", "git-release"))
 }
 
@@ -285,7 +285,7 @@ func TestSkillsEmptyDoesNotCreateRoot(t *testing.T) {
 	if !strings.Contains(stdout.String(), "No shared skills found at") {
 		t.Errorf("stdout = %q, want the empty-state guidance", stdout.String())
 	}
-	if _, err := os.Stat(filepath.Join(home, harness.SourceDirName, "skills")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(home, harness.SourceDirName, harness.SourceSkillsDirName)); !os.IsNotExist(err) {
 		t.Errorf("the skills root was created or could not be checked: %v", err)
 	}
 }
@@ -311,7 +311,7 @@ func TestLaunchSkillsPlainMatchesSkillsCommand(t *testing.T) {
 	}
 
 	const menuPrefix = "What do you want to manage?\n" +
-		"Choose: [1] global instructions (AGENTS.md)  [2] global skills (SKILL.md)  [q] cancel: "
+		"Choose: [1] global instructions (AGENTS.global.md)  [2] global skills (SKILL.md)  [q] cancel: "
 	want := menuPrefix + run([]string{"skills"}, "")
 	if got := run(nil, "2\n"); got != want {
 		t.Errorf("launch choice 2 mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
@@ -363,10 +363,10 @@ func TestModesDoNotRequireEachOther(t *testing.T) {
 
 func TestSkillsRootFileIsAnError(t *testing.T) {
 	home := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(home, harness.SourceDirName), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, harness.SourceDirName, "skills"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, harness.SourceDirName, "skills"), []byte("not a directory\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(home, harness.SourceDirName, harness.SourceSkillsDirName), []byte("not a directory\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
@@ -430,7 +430,7 @@ func TestSkillsListIsReadOnly(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
 	}
 	managed := filepath.Join(home, ".config", "opencode", "skills", "git-release")
-	if dest, err := os.Readlink(managed); err != nil || dest != filepath.Join(home, harness.SourceDirName, "skills", "git-release") {
+	if dest, err := os.Readlink(managed); err != nil || dest != filepath.Join(home, harness.SourceDirName, harness.SourceSkillsDirName, "git-release") {
 		t.Errorf("managed link changed: %q, %v", dest, err)
 	}
 	if _, err := os.Lstat(filepath.Join(home, ".agents", "skills", "git-release")); err == nil {
