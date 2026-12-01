@@ -126,6 +126,17 @@
 
 These guidelines are working if they lead to fewer unnecessary changes, fewer rewrites caused by overcomplication, and clarifying questions before implementation rather than after mistakes.
 
+## Ending a response
+
+- End every response with what's next, as one of:
+  - a question, when something is open-ended and needs the user's answer. Ask it with the harness's question tool when one is available (for example `AskUserQuestion` in Claude Code), so the user gets a real input; fall back to plain text only when there is none;
+  - a suggested next step, when more work remains;
+  - an offer to ship, when the work is done: commit, push, or open a PR. Offering is not doing; the commit and push rules above still apply.
+- Only when running in T3 Code with its tools available:
+  - After work that changes something measurable (performance, speed, latency, a classifier's accuracy or other metric), show the before and after as an HTML visualization with `html_preview` and `html_render`. Use real measurements; never invent numbers.
+  - After a UI fix or change, show before and after screenshots taken with the `preview_*` tools as proof of what changed.
+- Outside T3 Code, report measurable changes as before and after numbers and describe UI changes in text.
+
 ## Preferences 
 
 ### Technology
