@@ -1,0 +1,18 @@
+Catalog: local:{{HOME}}/src
+
+┌───────────────────┬──────────────┬───────────┬───────────────┬─────────────┐
+│ Item              │ Group        │ Installed │ Update        │ Local edits │
+├───────────────────┼──────────────┼───────────┼───────────────┼─────────────┤
+│ AGENTS.global.md  │ instructions │ ✓         │               │             │
+│ architect         │ global       │           │               │             │
+│ council           │ global       │           │               │             │
+│ dup (unavailable) │ global       │           │               │             │
+│ old-skill         │ global       │ ✓         │ not in source │             │
+│ why               │ global       │ ✓         │ ✓             │ ✓           │
+│ dup (unavailable) │ go           │           │               │             │
+└───────────────────┴──────────────┴───────────┴───────────────┴─────────────┘
+
+Notes:
+  skills/global/dup: skill name also used in skills/go
+  skills/go/dup: skill name also used in skills/global
+  skills/global/council: present in the store but not managed (download adopts it if identical)

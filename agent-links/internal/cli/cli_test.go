@@ -73,6 +73,18 @@ var scenarios = []scenario{
 	{name: "unlink_none", args: []string{"unlink"}, fixture: writeSource},
 	{name: "unlink_untouched", args: []string{"unlink"}, fixture: sourceAndUntouchedTarget},
 	{name: "unlink_managed", args: []string{"unlink"}, fixture: sourceAndManagedLink},
+	{name: "catalog_list_source", args: []string{"catalog", "--list", "--source", "src"}, fixture: catalogFixture},
+	{name: "catalog_source_joined", args: []string{"--source=src", "catalog"}, fixture: catalogFixture},
+	{name: "catalog_list_offline", args: []string{"catalog", "--list"}, fixture: catalogFixture},
+	{name: "catalog_list_empty", args: []string{"catalog", "--list", "--source", "src"}, fixture: emptyCheckout},
+	{name: "catalog_offline_empty", args: []string{"catalog", "--list"}},
+	{name: "catalog_not_checkout", args: []string{"catalog", "--list", "--source", "empty"}, fixture: emptyDir},
+	{name: "flag_bad_repo", args: []string{"catalog", "--list", "--repo", "foo"}},
+	{name: "flag_missing_value", args: []string{"catalog", "--list", "--repo"}},
+	{name: "flag_repeated", args: []string{"--source", "a", "--source=b", "catalog", "--list"}},
+	{name: "flag_not_allowed", args: []string{"--list", "--repo", "a/b"}},
+	{name: "flag_with_help", args: []string{"--repo", "a/b", "--help"}},
+	{name: "catalog_unknown", args: []string{"catalog", "--all"}},
 }
 
 func TestHelpWithoutHome(t *testing.T) {
@@ -124,6 +136,7 @@ func TestGoldenScenarios(t *testing.T) {
 				Stdout:      &stdout,
 				Stderr:      &stderr,
 				Interactive: false,
+				CodeloadURL: notFoundServer(t),
 			})
 
 			if want := readGoldenExit(t, sc.name, code); code != want {

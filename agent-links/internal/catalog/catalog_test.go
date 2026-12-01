@@ -457,3 +457,29 @@ func TestMaterialize(t *testing.T) {
 		})
 	}
 }
+
+func TestItemFromIDAndSort(t *testing.T) {
+	var items []Item
+	for _, id := range []string{"skills/go/b", "skills/alpha/z", "skills/global/y", "instructions", "skills/go/a"} {
+		it, ok := ItemFromID(id)
+		if !ok {
+			t.Fatalf("ItemFromID(%q) failed", id)
+		}
+		items = append(items, it)
+	}
+	if items[3].Name != "AGENTS.global.md" || items[3].Kind != Instructions || items[0].Group != "go" || items[0].Name != "b" {
+		t.Errorf("items = %+v", items)
+	}
+	SortItems(items)
+	var ids []string
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	want := []string{"instructions", "skills/global/y", "skills/alpha/z", "skills/go/a", "skills/go/b"}
+	if !reflect.DeepEqual(ids, want) {
+		t.Errorf("sorted = %v, want %v", ids, want)
+	}
+	if _, ok := ItemFromID("skills/../x"); ok {
+		t.Error("ItemFromID accepted an invalid id")
+	}
+}

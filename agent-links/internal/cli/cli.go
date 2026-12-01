@@ -4,8 +4,10 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +31,12 @@ const usage = `usage:
   agent-links skills --list [--all]    print the shared skills matrix
   agent-links skills link <skill>      preview and confirm linking one skill
   agent-links skills unlink <skill>    preview and confirm unlinking one skill
-  agent-links --version                print the version`
+  agent-links catalog --list           print every item in the source and its store state
+  agent-links --version                print the version
+
+options (bare agent-links and catalog --list):
+  --repo owner/name[@ref]              read items from a GitHub repository
+  --source <path>                      read items from a local checkout (wins over --repo)`
 
 // Options injects the process environment and streams. Run fills them from
 // the real process; tests inject their own.
@@ -46,6 +53,12 @@ type Options struct {
 	// it nil in tests, which keeps the inherited-stdin behavior. RunWith does
 	// not close a caller-supplied TTY.
 	TTY *os.File
+
+	// HTTPClient and CodeloadURL override how repository tarballs are
+	// downloaded; tests point them at a local server. Nil and "" mean a
+	// client with a 30-second timeout and catalog.CodeloadURL.
+	HTTPClient  *http.Client
+	CodeloadURL string
 }
 
 // Run executes the CLI against the process environment, standard streams, and
@@ -96,6 +109,17 @@ func RunWith(args []string, opts Options) int {
 		return 0
 	}
 
+	args, flags, err := extractSourceFlags(args)
+	if err != nil {
+		fmt.Fprintf(opts.Stderr, "error: %v\n", err)
+		fmt.Fprintln(opts.Stderr, usage)
+		return 2
+	}
+	if flags.any() && !acceptsSourceFlags(args) {
+		fmt.Fprintln(opts.Stderr, usage)
+		return 2
+	}
+
 	home, err := harness.ResolveHome(opts.LookupEnv)
 	if err != nil {
 		return fail(opts.Stderr, err)
@@ -127,6 +151,8 @@ func RunWith(args []string, opts Options) int {
 		runErr = linkFlow(ctx, prompt)
 	case len(args) == 1 && args[0] == "unlink":
 		runErr = unlinkFlow(ctx, prompt)
+	case args[0] == "catalog" && (len(args) == 1 || (len(args) == 2 && args[1] == "--list")):
+		runErr = catalogListFlow(ctx, prompt, opts, cfg, flags)
 	case args[0] == "skills":
 		inv, ok := parseSkillsInvocation(args[1:])
 		if !ok {
@@ -141,6 +167,9 @@ func RunWith(args []string, opts Options) int {
 	default:
 		fmt.Fprintln(opts.Stderr, usage)
 		return 2
+	}
+	if errors.Is(runErr, errReported) {
+		return 1
 	}
 	if runErr != nil {
 		return fail(opts.Stderr, runErr)

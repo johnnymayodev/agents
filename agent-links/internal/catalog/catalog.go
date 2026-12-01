@@ -111,8 +111,20 @@ func (s *Source) Catalog() ([]Item, error) {
 	}
 
 	markDuplicates(skills)
-	sort.SliceStable(skills, func(i, j int) bool {
-		a, b := skills[i], skills[j]
+	items = append(items, skills...)
+	SortItems(items)
+	return items, nil
+}
+
+// SortItems orders items the way catalogs list them: the instructions file
+// first, then skills by group with global first and the rest A-Z, then by
+// name.
+func SortItems(items []Item) {
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if a.Kind != b.Kind {
+			return a.Kind == Instructions
+		}
 		if a.Group != b.Group {
 			if a.Group == "global" || b.Group == "global" {
 				return a.Group == "global"
@@ -121,7 +133,19 @@ func (s *Source) Catalog() ([]Item, error) {
 		}
 		return a.Name < b.Name
 	})
-	return append(items, skills...), nil
+}
+
+// ItemFromID describes an item by its ID alone (no hash), for installed
+// items the source no longer offers. ok is false for an invalid ID.
+func ItemFromID(id string) (Item, bool) {
+	if _, err := store.ItemPath("/", id); err != nil {
+		return Item{}, false
+	}
+	if id == store.InstructionsID {
+		return Item{ID: id, Kind: Instructions, Name: harness.SourceFileName}, true
+	}
+	parts := strings.Split(id, "/")
+	return Item{ID: id, Kind: Skill, Group: parts[1], Name: parts[2]}, true
 }
 
 // item builds an Item, hashing its content. A tree that cannot be hashed (for
