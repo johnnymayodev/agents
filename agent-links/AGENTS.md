@@ -128,6 +128,17 @@ Keep these invariants when changing plan or flow code:
 - Claude reserves the skill names `synced` and the `anthropic-skills`
   namespace. New links with those names are unavailable for Claude only;
   existing managed links can still be selected for cleanup.
+- Store plans (`plan.Store`, `plan.ApplyStore`) only overwrite or delete
+  items listed in the store manifest. An install whose destination already
+  exists is adopted when its hash matches the source and otherwise left
+  untouched. Items are staged in `<store>/.tmp-<random>/`, hash-checked, and
+  renamed into place; the manifest is saved after each item. A failing item
+  is rolled back alone (old copy restored, removed links re-created); earlier
+  items stay done and later ones are not attempted.
+- A delete removes the item's managed links in every harness (installed or
+  not) before the item, reports other same-named destinations as untouched,
+  and then removes group directories left empty. Local edits are flagged in
+  the review, and the one confirmation covers them.
 - Exit `0` for success/cancellation/no-op, `1` for runtime or validation errors,
   and `2` for invalid commands or arguments. `run.sh` adds its own codes; see
   the README.
