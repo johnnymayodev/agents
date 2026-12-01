@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -415,7 +416,7 @@ func TestWizardSetupBlankThenSelect(t *testing.T) {
 	for _, want := range []string{
 		"No shared instructions file found at",
 		"Copy an existing instructions file",
-		"Create a blank AGENTS.md",
+		"Create a blank AGENTS.global.md",
 		"Cancel",
 	} {
 		if !strings.Contains(flatText(m), want) && !strings.Contains(view, want) {
@@ -951,6 +952,38 @@ func TestConfirmModel(t *testing.T) {
 		}
 	})
 
+	t.Run("a tall plan scrolls and keeps the apply prompt on screen", func(t *testing.T) {
+		var plan strings.Builder
+		plan.WriteString("Link plan:")
+		for i := 1; i <= 30; i++ {
+			fmt.Fprintf(&plan, "\n    ~/target-%02d -> ~/.global-agents/global/AGENTS.global.md", i)
+		}
+		m := NewConfirmModel(plan.String())
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+
+		view := viewText(m)
+		if rows := strings.Count(view, "\n") + 1; rows > 24 {
+			t.Errorf("view is %d rows tall, want at most 24:\n%s", rows, view)
+		}
+		if !strings.Contains(view, "Apply this plan?") || !strings.Contains(view, "lines 1-9 of") {
+			t.Errorf("view is missing the apply prompt or the scroll position:\n%s", view)
+		}
+		if strings.Contains(view, "target-30") {
+			t.Errorf("the last plan line is visible before scrolling:\n%s", view)
+		}
+
+		for i := 0; i < 40; i++ {
+			m.Update(keyDown())
+		}
+		if view := viewText(m); !strings.Contains(view, "target-30") {
+			t.Errorf("scrolling down did not reach the last plan line:\n%s", view)
+		}
+		m.Update(keyUp())
+		if m.offset == 0 {
+			t.Error("up at the end moved to the top instead of one line")
+		}
+	})
+
 	t.Run("help toggles", func(t *testing.T) {
 		m := newModel()
 		m.Update(keyRune('?'))
@@ -966,7 +999,7 @@ func TestSetupModelBlank(t *testing.T) {
 
 	view := viewText(m)
 	if !strings.Contains(view, "No shared instructions file found at") ||
-		!strings.Contains(view, "Create a blank AGENTS.md") {
+		!strings.Contains(view, "Create a blank AGENTS.global.md") {
 		t.Errorf("view is missing the missing-file line or the menu:\n%s", view)
 	}
 

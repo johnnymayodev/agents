@@ -1,14 +1,14 @@
 Link plan:
   Create these symlinks (creating missing parent directories if needed):
-    ~/.claude/CLAUDE.md -> ~/.global-agents/AGENTS.md
-    ~/.codex/AGENTS.md -> ~/.global-agents/AGENTS.md
-    ~/.config/opencode/AGENTS.md -> ~/.global-agents/AGENTS.md
-    ~/.pi/agent/AGENTS.md -> ~/.global-agents/AGENTS.md
-    ~/.omp/agent/AGENTS.md -> ~/.global-agents/AGENTS.md
-    ~/.grok/AGENTS.md -> ~/.global-agents/AGENTS.md
-    ~/.hermes/AGENTS.md -> ~/.global-agents/AGENTS.md
-    ~/.config/muse/AGENTS.md -> ~/.global-agents/AGENTS.md
-    ~/.gemini/AGENTS.md -> ~/.global-agents/AGENTS.md
+    ~/.claude/CLAUDE.md -> ~/.global-agents/global/AGENTS.global.md
+    ~/.codex/AGENTS.md -> ~/.global-agents/global/AGENTS.global.md
+    ~/.config/opencode/AGENTS.md -> ~/.global-agents/global/AGENTS.global.md
+    ~/.pi/agent/AGENTS.md -> ~/.global-agents/global/AGENTS.global.md
+    ~/.omp/agent/AGENTS.md -> ~/.global-agents/global/AGENTS.global.md
+    ~/.grok/AGENTS.md -> ~/.global-agents/global/AGENTS.global.md
+    ~/.hermes/AGENTS.md -> ~/.global-agents/global/AGENTS.global.md
+    ~/.config/muse/AGENTS.md -> ~/.global-agents/global/AGENTS.global.md
+    ~/.gemini/AGENTS.md -> ~/.global-agents/global/AGENTS.global.md
   Existing files and unrelated symlinks will not be overwritten.
 Type "yes" to create the 9 symlink(s) listed above: Confirmation received; creating 9 symlink(s).
 created directory ~/.claude

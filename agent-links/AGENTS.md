@@ -11,12 +11,16 @@ The shared source lives under the user's home directory:
 
 ```text
 ~/<harness.SourceDirName>/
-├── AGENTS.md
+├── global/AGENTS.global.md      (harness.SourceFileName)
 └── skills/<skill-name>/SKILL.md
 ```
 
 `harness.SourceDirName` is currently `".global-agents"`, so normal installs use
-`~/.global-agents`. Every path is resolved from the absolute `HOME` the CLI
+`~/.global-agents`. The layout mirrors the monorepo root so a checkout can be the
+source directory; the instructions file is deliberately not named `AGENTS.md`
+so agents working in that checkout don't load it. Links made by 0.5.x to the old
+`~/.global-agents/AGENTS.md` are not recognized as managed (a deliberate clean
+break). Every path is resolved from the absolute `HOME` the CLI
 receives.
 
 Each instructions file and each skill directory is linked individually. The
@@ -90,7 +94,7 @@ Keep these invariants when changing plan or flow code:
 - Unlink only removes links this tool manages; everything else is reported as
   left untouched.
 - Instructions and skills are independent; skills mode does not create or
-  require `AGENTS.md`.
+  require the instructions file.
 - Instruction and skill actions are planned and reviewed separately, and the
   review text must come from the same plan object that `Apply` executes.
 - Skills are discovered from immediate child directories (or symlinks to
@@ -130,7 +134,7 @@ throwaway directory:
 
 ```sh
 tmp="$(mktemp -d)"
-mkdir -p "$tmp/.global-agents"
+mkdir -p "$tmp/.global-agents/global"
 HOME="$tmp" go run ./cmd/agent-links --all
 ```
 

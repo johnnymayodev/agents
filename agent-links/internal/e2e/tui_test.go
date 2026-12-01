@@ -457,7 +457,7 @@ func tuiEnv(home, path string) []string {
 }
 
 func sourceFilePath(home string) string {
-	return filepath.Join(home, ".global-agents", "AGENTS.md")
+	return filepath.Join(home, ".global-agents", "global", "AGENTS.global.md")
 }
 
 func skillsRoot(home string) string {
@@ -755,7 +755,7 @@ func TestPickerSetupThenReview(t *testing.T) {
 		args: []string{"--all"},
 		steps: []tuiStep{
 			{wait: "What do you want to manage?", send: "1"},
-			{wait: "Create a blank AGENTS.md", send: "2"},
+			{wait: "Create a blank AGENTS.global.md", send: "2"},
 			{wait: "Link your shared instructions into each harness.", send: " \r"},
 			{wait: "Apply this plan?", send: "\r"},
 		},
@@ -765,7 +765,7 @@ func TestPickerSetupThenReview(t *testing.T) {
 		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
 	}
 	result.assertContains(t,
-		"Create a blank AGENTS.md",
+		"Create a blank AGENTS.global.md",
 		fmt.Sprintf("Created blank instructions file: %s", source),
 		"Apply plan:",
 		"Confirmation received; applying plan (create 1 symlink(s)).",
@@ -786,7 +786,7 @@ func TestSetupBlankThenLinkConfirm(t *testing.T) {
 		home: home,
 		args: []string{"link"},
 		steps: []tuiStep{
-			{wait: "Create a blank AGENTS.md", send: "2"},
+			{wait: "Create a blank AGENTS.global.md", send: "2"},
 			{wait: "Link plan:", send: "\r"},
 		},
 	})
@@ -795,7 +795,7 @@ func TestSetupBlankThenLinkConfirm(t *testing.T) {
 		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
 	}
 	result.assertContains(t,
-		"Create a blank AGENTS.md",
+		"Create a blank AGENTS.global.md",
 		fmt.Sprintf("Created blank instructions file: %s", source),
 		"Link plan:",
 		"Apply this plan?",
@@ -895,7 +895,7 @@ func TestSetupCreationSkipsSetupOnReentry(t *testing.T) {
 		args: []string{"--all"},
 		steps: []tuiStep{
 			{wait: "What do you want to manage?", send: "1"},
-			{wait: "Create a blank AGENTS.md", send: "2"},
+			{wait: "Create a blank AGENTS.global.md", send: "2"},
 			{wait: "Link your shared instructions into each harness.", send: "\x1b", delay: 100 * time.Millisecond},
 			{wait: "What do you want to manage?", send: "1"},
 			{wait: "Link your shared instructions into each harness.", send: "\x03"},
@@ -1040,7 +1040,7 @@ func TestLinkCancelAfterSetupUsesLinkCopy(t *testing.T) {
 		home: home,
 		args: []string{"link"},
 		steps: []tuiStep{
-			{wait: "Create a blank AGENTS.md", send: "2"},
+			{wait: "Create a blank AGENTS.global.md", send: "2"},
 			{wait: "Link plan:", send: "\x1b"},
 		},
 	})

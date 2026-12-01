@@ -1,16 +1,26 @@
-# Global AGENTS.md
+# agent-links
 
 `agent-links` is a Go CLI and TUI that symlinks one shared config directory into
 the global locations of supported AI coding harnesses:
 
 ```text
 ~/.global-agents/
-├── AGENTS.md
+├── global/AGENTS.global.md
 └── skills/<skill-name>/SKILL.md
 ```
 
+This matches the layout of the [agents](../README.md) repository, so a checkout
+of it can serve as `~/.global-agents`. The instructions file is not named
+`AGENTS.md`, so agents working in that checkout don't load it as project
+instructions.
+
 Links are per file and per skill. Existing files, directories, and unrelated
 symlinks are never overwritten.
+
+> **Upgrading from 0.5.x:** earlier versions linked `~/.global-agents/AGENTS.md`.
+> Run `agent-links unlink` with the old version first, move the file to
+> `~/.global-agents/global/AGENTS.global.md`, then link again. Otherwise the new
+> version reports the old links as unrelated symlinks and leaves them alone.
 
 ## Run
 
@@ -94,7 +104,7 @@ agent-links --version                print the version
 - `--list` and `skills --list` are read-only and scriptable.
 - Removing links requires a terminal.
 - Instructions and skills are independent; skills mode never creates
-  `AGENTS.md`.
+  `global/AGENTS.global.md`.
 - `HOME` must be absolute.
 
 | Screen        | Keys                                                                       |

@@ -203,13 +203,13 @@ func (errorKeys) FullHelp() [][]key.Binding {
 type confirmKeys struct{}
 
 func (confirmKeys) ShortHelp() []key.Binding {
-	return []key.Binding{keyApply, keyCancel, keyHelp}
+	return []key.Binding{keyApply, keyPageUp, keyCancel, keyHelp}
 }
 
 func (confirmKeys) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{keyApply},
-		{keyCancel, keyHelp},
+		{keyPageUp, keyCancel, keyHelp},
 	}
 }
 
@@ -788,24 +788,9 @@ func (m *wizard) updateReview(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case key.Matches(msg, keyHelp):
 		m.help.ShowAll = !m.help.ShowAll
-	case key.Matches(msg, keyUpward):
-		if m.reviewOffset > 0 {
-			m.reviewOffset--
-		}
-	case key.Matches(msg, keyDownward):
-		if m.reviewOffset < m.maxReviewOffset() {
-			m.reviewOffset++
-		}
-	case key.Matches(msg, keyPageUp):
-		m.reviewOffset -= m.reviewVisibleHeight() / 2
-		if m.reviewOffset < 0 {
-			m.reviewOffset = 0
-		}
-	case key.Matches(msg, keyPageDown):
-		m.reviewOffset += m.reviewVisibleHeight() / 2
-		if max := m.maxReviewOffset(); m.reviewOffset > max {
-			m.reviewOffset = max
-		}
+	default:
+		lines := len(m.reviewLines())
+		m.reviewOffset = scrollReview(msg, m.reviewOffset, lines, reviewVisibleHeight(m.height, lines))
 	}
 	return m, nil
 }
@@ -836,16 +821,64 @@ func (m *wizard) statusLine(t theme) string {
 	return t.faint.Render("Selected") + " " + t.bold.Render(fmt.Sprintf("%d of %d", selected, len(m.flow.Harnesses)))
 }
 
-func (m *wizard) reviewVisibleHeight() int {
-	h := m.height
-	if h <= 0 {
-		h = 24
+// reviewVisibleHeight is how many lines of a total-line plan a review shows in
+// a terminal of the given height (24 rows when unknown). A plan that scrolls
+// gives up two more rows to the position indicator.
+func reviewVisibleHeight(height, total int) int {
+	if height <= 0 {
+		height = 24
 	}
-	visible := h - 13
+	visible := height - 13
+	if total > visible {
+		visible -= 2
+	}
 	if visible < 1 {
 		visible = 1
 	}
 	return visible
+}
+
+// scrollReview returns the review offset after a scroll key, clamped so the
+// last page of a total-line plan stays full. Other keys leave it unchanged.
+func scrollReview(msg tea.KeyPressMsg, offset, total, visible int) int {
+	switch {
+	case key.Matches(msg, keyUpward):
+		offset--
+	case key.Matches(msg, keyDownward):
+		offset++
+	case key.Matches(msg, keyPageUp):
+		offset -= visible / 2
+	case key.Matches(msg, keyPageDown):
+		offset += visible / 2
+	}
+	return clampReviewOffset(offset, total, visible)
+}
+
+func clampReviewOffset(offset, total, visible int) int {
+	if max := total - visible; offset > max {
+		offset = max
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return offset
+}
+
+// reviewWindow renders the visible slice of a plan's lines, a position
+// indicator when it scrolls, and the apply prompt.
+func reviewWindow(t theme, lines []string, offset, visible int) []string {
+	offset = clampReviewOffset(offset, len(lines), visible)
+	end := offset + visible
+	if end > len(lines) {
+		end = len(lines)
+	}
+	sections := make([]string, 0, visible+4)
+	sections = append(sections, lines[offset:end]...)
+	if len(lines) > visible {
+		sections = append(sections, "", t.faint.Render(fmt.Sprintf("lines %d-%d of %d", offset+1, end, len(lines))))
+	}
+	sections = append(sections, "", t.accent.Render("❯")+" "+t.bold.Render("Apply this plan?"))
+	return sections
 }
 
 func (m *wizard) reviewLines() []string {
@@ -866,37 +899,10 @@ func (m *wizard) reviewLines() []string {
 	return lines
 }
 
-func (m *wizard) maxReviewOffset() int {
-	max := len(m.reviewLines()) - m.reviewVisibleHeight()
-	if max < 0 {
-		max = 0
-	}
-	return max
-}
-
 // reviewSections renders the scrollable plan body and the apply prompt.
 func (m *wizard) reviewSections(t theme, inner int) []string {
 	lines := m.reviewLines()
-	visible := m.reviewVisibleHeight()
-	offset := m.reviewOffset
-	if max := len(lines) - visible; offset > max {
-		offset = max
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	end := offset + visible
-	if end > len(lines) {
-		end = len(lines)
-	}
-
-	sections := make([]string, 0, visible+4)
-	sections = append(sections, lines[offset:end]...)
-	if len(lines) > visible {
-		sections = append(sections, "", t.faint.Render(fmt.Sprintf("lines %d-%d of %d", offset+1, end, len(lines))))
-	}
-	sections = append(sections, "", t.accent.Render("❯")+" "+t.bold.Render("Apply this plan?"))
-	return sections
+	return reviewWindow(t, lines, m.reviewOffset, reviewVisibleHeight(m.height, len(lines)))
 }
 
 func (m *wizard) View() tea.View {
@@ -997,7 +1003,7 @@ const (
 // accelerators map onto them.
 var setupMenuItems = []string{
 	"Copy an existing instructions file",
-	"Create a blank AGENTS.md",
+	"Create a blank AGENTS.global.md",
 	"Cancel",
 }
 
@@ -1162,12 +1168,15 @@ func (s *setupState) validityLine(t theme) string {
 }
 
 // ConfirmModel is the standalone review program used by link and unlink: it
-// shows the plan and applies it on a single keypress.
+// shows the plan, scrolling it when it is taller than the terminal, and applies
+// it on a single keypress.
 type ConfirmModel struct {
-	plan  string
-	help  help.Model
-	dark  bool
-	width int
+	plan   string
+	help   help.Model
+	dark   bool
+	width  int
+	height int
+	offset int
 
 	// Confirmed reports that the user pressed enter; esc and ctrl+c cancel.
 	Confirmed bool
@@ -1193,6 +1202,9 @@ func (m *ConfirmModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Width > 0 {
 			m.width = msg.Width
 		}
+		if msg.Height > 0 {
+			m.height = msg.Height
+		}
 		return m, nil
 	case tea.KeyPressMsg:
 		switch {
@@ -1204,20 +1216,25 @@ func (m *ConfirmModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case key.Matches(msg, keyHelp):
 			m.help.ShowAll = !m.help.ShowAll
+		default:
+			lines := len(m.planLines())
+			m.offset = scrollReview(msg, m.offset, lines, reviewVisibleHeight(m.height, lines))
 		}
 		return m, nil
 	}
 	return m, nil
 }
 
+func (m *ConfirmModel) planLines() []string {
+	_, inner := cardLayout(m.width)
+	return strings.Split(newTheme(m.dark).plan.Width(inner).Render(m.plan), "\n")
+}
+
 func (m *ConfirmModel) View() tea.View {
 	pad, inner := cardLayout(m.width)
 	t := newTheme(m.dark)
-	sections := []string{
-		t.plan.Width(inner).Render(m.plan),
-		"",
-		t.accent.Render("❯") + " " + t.bold.Render("Apply this plan?"),
-	}
+	lines := m.planLines()
+	sections := reviewWindow(t, lines, m.offset, reviewVisibleHeight(m.height, len(lines)))
 	v := tea.NewView(t.card(pad, inner, "Review and confirm.", sections, t.helpLine(m.help, confirmKeys{}, inner)))
 	v.AltScreen = true
 	return v

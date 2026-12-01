@@ -63,7 +63,7 @@ func (p Prompter) EnsureSourceFile(ctx harness.Context) (ok bool, created bool, 
 
 	fmt.Fprintf(p.Out, "No shared instructions file found at %s.\n", ctx.SourceFile)
 	for {
-		choice, ok := p.Ask("Choose: [1] copy an existing instructions file  [2] create a blank AGENTS.md  [q] cancel: ")
+		choice, ok := p.Ask("Choose: [1] copy an existing instructions file  [2] create a blank AGENTS.global.md  [q] cancel: ")
 		if !ok || strings.ToLower(strings.TrimSpace(choice)) == "q" {
 			fmt.Fprintln(p.Out, "Cancelled. No changes made.")
 			return false, false, nil

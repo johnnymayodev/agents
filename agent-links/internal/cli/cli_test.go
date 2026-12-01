@@ -163,8 +163,9 @@ func constStdin(input string) func(string) string {
 
 func writeSource(t *testing.T, home string) {
 	t.Helper()
-	mustMkdirAll(t, filepath.Join(home, harness.SourceDirName))
-	mustWriteFile(t, filepath.Join(home, harness.SourceDirName, "AGENTS.md"), "# Shared instructions\n")
+	source := filepath.Join(home, harness.SourceDirName, harness.SourceFileName)
+	mustMkdirAll(t, filepath.Dir(source))
+	mustWriteFile(t, source, "# Shared instructions\n")
 }
 
 func sourceAndClaudeDir(t *testing.T, home string) {
@@ -198,13 +199,13 @@ func sourceAndManagedLink(t *testing.T, home string) {
 	t.Helper()
 	writeSource(t, home)
 	mustMkdirAll(t, filepath.Join(home, ".config", "opencode"))
-	mustSymlink(t, filepath.Join(home, harness.SourceDirName, "AGENTS.md"), filepath.Join(home, ".config", "opencode", "AGENTS.md"))
+	mustSymlink(t, filepath.Join(home, harness.SourceDirName, harness.SourceFileName), filepath.Join(home, ".config", "opencode", "AGENTS.md"))
 }
 
 func sourceAndAllLinked(t *testing.T, home string) {
 	t.Helper()
 	writeSource(t, home)
-	source := filepath.Join(home, harness.SourceDirName, "AGENTS.md")
+	source := filepath.Join(home, harness.SourceDirName, harness.SourceFileName)
 	targets := []string{
 		filepath.Join(home, ".config", "opencode", "AGENTS.md"),
 		filepath.Join(home, ".codex", "AGENTS.md"),
@@ -335,7 +336,7 @@ func TestModesDoNotRequireEachOther(t *testing.T) {
 		if !strings.Contains(stdout.String(), "Shared skills:") {
 			t.Errorf("skills table missing:\n%s", stdout.String())
 		}
-		if _, err := os.Stat(filepath.Join(home, harness.SourceDirName, "AGENTS.md")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(home, harness.SourceDirName, harness.SourceFileName)); !os.IsNotExist(err) {
 			t.Errorf("instructions file was created by skills mode: %v", err)
 		}
 	})

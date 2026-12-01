@@ -378,12 +378,18 @@ func TestReviewScrolling(t *testing.T) {
 	}
 
 	m.Update(keyPgDown())
-	for i := 0; i < 14; i++ {
+	if view := viewText(m); strings.Contains(view, "line 00") {
+		t.Errorf("pgdown did not scroll the review:\n%s", view)
+	}
+	for i := 0; i < 40; i++ {
 		m.Update(keyPgDown())
 	}
 	view = viewText(m)
-	if !strings.Contains(view, "line 30") && !strings.Contains(view, "line 31") {
-		t.Errorf("pgdown did not scroll the review:\n%s", view)
+	if !strings.Contains(view, "line 39") {
+		t.Errorf("pgdown did not reach the end of the review:\n%s", view)
+	}
+	if rows := strings.Count(view, "\n") + 1; rows > m.height {
+		t.Errorf("review is %d rows tall, want at most %d:\n%s", rows, m.height, view)
 	}
 	if !strings.Contains(view, "Apply this plan?") {
 		t.Errorf("review lost the apply prompt while scrolling:\n%s", view)

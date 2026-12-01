@@ -1,4 +1,4 @@
-Global instructions: {{HOME}}/.global-agents/AGENTS.md
+Global instructions: {{HOME}}/.global-agents/global/AGENTS.global.md
 
 ┌──┬──────────────────┬───────────┬──────────────────────────────┐
 │  │ Harness          │ Installed │ Global instructions          │
