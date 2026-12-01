@@ -1,0 +1,185 @@
+// Package store reads and writes the managed store's manifest and hashes the
+// content of installed items. The manifest lists every item agent-links
+// installed, so the tool only ever overwrites or deletes those items and never
+// touches a hand-made file in the store.
+package store
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/johnnymayodev/agents/agent-links/internal/config"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/skill"
+)
+
+// ManifestName is the manifest file at the root of the store.
+const ManifestName = ".agent-links.json"
+
+// InstructionsID is the item ID of the global instructions file.
+const InstructionsID = "instructions"
+
+// Entry records one installed item.
+type Entry struct {
+	// ID is InstructionsID or "skills/<group>/<name>".
+	ID string `json:"id"`
+	// Source is "<owner>/<repo>@<commit>" or "local:<path>".
+	Source string `json:"source"`
+	// Hash is the item's content hash when it was installed.
+	Hash string `json:"hash"`
+}
+
+// Manifest is the store's record of installed items.
+type Manifest struct {
+	Items []Entry `json:"items"`
+}
+
+// Find returns the entry with the given ID.
+func (m Manifest) Find(id string) (Entry, bool) {
+	for _, e := range m.Items {
+		if e.ID == id {
+			return e, true
+		}
+	}
+	return Entry{}, false
+}
+
+// LoadManifest reads the manifest in storeDir. A missing manifest is an empty
+// one. Every entry ID is validated, so a tampered manifest cannot name a path
+// outside the store.
+func LoadManifest(storeDir string) (Manifest, error) {
+	path := filepath.Join(storeDir, ManifestName)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Manifest{}, nil
+	}
+	if err != nil {
+		return Manifest{}, fmt.Errorf("read store manifest %s: %w", path, err)
+	}
+
+	var m Manifest
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&m); err != nil {
+		return Manifest{}, fmt.Errorf("parse store manifest %s: %w", path, err)
+	}
+	seen := make(map[string]bool, len(m.Items))
+	for _, e := range m.Items {
+		if _, err := ItemPath(storeDir, e.ID); err != nil {
+			return Manifest{}, fmt.Errorf("store manifest %s: %w", path, err)
+		}
+		if seen[e.ID] {
+			return Manifest{}, fmt.Errorf("store manifest %s: duplicate item %q", path, e.ID)
+		}
+		seen[e.ID] = true
+	}
+	return m, nil
+}
+
+// SaveManifest writes m to storeDir through a temporary file and a rename.
+func SaveManifest(storeDir string, m Manifest) error {
+	if m.Items == nil {
+		m.Items = []Entry{}
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(filepath.Join(storeDir, ManifestName), append(data, '\n'))
+}
+
+// ItemPath returns where the item with the given ID lives in storeDir. It
+// rejects any ID that is not InstructionsID or "skills/<group>/<name>" with
+// plain path components.
+func ItemPath(storeDir, id string) (string, error) {
+	if id == InstructionsID {
+		return filepath.Join(storeDir, harness.SourceFileName), nil
+	}
+	parts := strings.Split(id, "/")
+	if len(parts) != 3 || parts[0] != "skills" {
+		return "", fmt.Errorf("invalid item id: %q", id)
+	}
+	for _, part := range parts[1:] {
+		if err := skill.ValidateName(part); err != nil {
+			return "", fmt.Errorf("invalid item id: %q", id)
+		}
+	}
+	return filepath.Join(storeDir, "skills", parts[1], parts[2]), nil
+}
+
+// Hash returns the content hash of a file or directory tree: SHA-256 over
+// each entry's slash-separated relative path, kind, and bytes, in lexical
+// order. The kind records directories, regular files, and whether a file is
+// executable; other permission bits are left out so the umask does not change
+// the hash. Symlinks and other special files are errors.
+func Hash(root string) (string, error) {
+	sum := sha256.New()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+
+		var kind string
+		switch {
+		case info.IsDir():
+			kind = "d"
+		case info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0:
+			kind = "x"
+		case info.Mode().IsRegular():
+			kind = "f"
+		default:
+			return fmt.Errorf("not a regular file or directory: %s", path)
+		}
+		fmt.Fprintf(sum, "%s\x00%s\x00", filepath.ToSlash(rel), kind)
+		if kind == "d" {
+			return nil
+		}
+
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		fmt.Fprintf(sum, "%d\x00", info.Size())
+		_, err = io.Copy(sum, file)
+		return err
+	})
+	if err != nil {
+		return "", fmt.Errorf("hash %s: %w", root, err)
+	}
+	return "sha256:" + hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+// HasLocalEdits reports whether the installed item no longer matches the
+// hash recorded when it was installed. A missing item counts as edited.
+func HasLocalEdits(storeDir string, e Entry) (bool, error) {
+	path, err := ItemPath(storeDir, e.ID)
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	hash, err := Hash(path)
+	if err != nil {
+		return false, err
+	}
+	return hash != e.Hash, nil
+}

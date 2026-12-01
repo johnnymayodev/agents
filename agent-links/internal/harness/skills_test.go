@@ -7,7 +7,7 @@ import (
 )
 
 func TestBuildContextSkillsPaths(t *testing.T) {
-	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": "/home/user"}), "/work")
+	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": "/home/user"}), "/work", "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestSkillsPathsFollowEnvironmentOverrides(t *testing.T) {
 			"CODEX_HOME":  "/custom/codex",
 			"HERMES_HOME": "/custom/hermes",
 		}
-		ctx, err := BuildContext(lookupFrom(env), "/work")
+		ctx, err := BuildContext(lookupFrom(env), "/work", "")
 		if err != nil {
 			t.Fatalf("BuildContext: %v", err)
 		}
@@ -59,7 +59,7 @@ func TestSkillsPathsFollowEnvironmentOverrides(t *testing.T) {
 
 	t.Run("relative HERMES_HOME resolves against cwd", func(t *testing.T) {
 		env := map[string]string{"HOME": "/home/user", "HERMES_HOME": "rel-hermes"}
-		ctx, err := BuildContext(lookupFrom(env), "/work/dir")
+		ctx, err := BuildContext(lookupFrom(env), "/work/dir", "")
 		if err != nil {
 			t.Fatalf("BuildContext: %v", err)
 		}
@@ -76,7 +76,7 @@ func TestSkillsPathsFollowEnvironmentOverrides(t *testing.T) {
 			"PI_PROFILE":          "work",
 			"PI_CODING_AGENT_DIR": "/abs/agent",
 		}
-		ctx, err := BuildContext(lookupFrom(env), "/work")
+		ctx, err := BuildContext(lookupFrom(env), "/work", "")
 		if err != nil {
 			t.Fatalf("BuildContext: %v", err)
 		}
@@ -88,7 +88,7 @@ func TestSkillsPathsFollowEnvironmentOverrides(t *testing.T) {
 		}
 
 		env = map[string]string{"HOME": "/home/user", "PI_CODING_AGENT_DIR": "/abs/agent"}
-		ctx, err = BuildContext(lookupFrom(env), "/work")
+		ctx, err = BuildContext(lookupFrom(env), "/work", "")
 		if err != nil {
 			t.Fatalf("BuildContext: %v", err)
 		}
@@ -99,7 +99,7 @@ func TestSkillsPathsFollowEnvironmentOverrides(t *testing.T) {
 
 	t.Run("OMP profiles and agent dirs apply to skills", func(t *testing.T) {
 		env := map[string]string{"HOME": "/home/user", "PI_PROFILE": "work"}
-		ctx, err := BuildContext(lookupFrom(env), "/work")
+		ctx, err := BuildContext(lookupFrom(env), "/work", "")
 		if err != nil {
 			t.Fatalf("BuildContext: %v", err)
 		}
@@ -108,7 +108,7 @@ func TestSkillsPathsFollowEnvironmentOverrides(t *testing.T) {
 		}
 
 		env = map[string]string{"HOME": "/home/user", "PI_CODING_AGENT_DIR": "rel-agent"}
-		ctx, err = BuildContext(lookupFrom(env), "/work")
+		ctx, err = BuildContext(lookupFrom(env), "/work", "")
 		if err != nil {
 			t.Fatalf("BuildContext: %v", err)
 		}
@@ -123,7 +123,7 @@ func TestMuseFollowsXDGConfigHome(t *testing.T) {
 		ctx, err := BuildContext(lookupFrom(map[string]string{
 			"HOME":            "/home/user",
 			"XDG_CONFIG_HOME": "/custom/config",
-		}), "/work")
+		}), "/work", "")
 		if err != nil {
 			t.Fatalf("BuildContext: %v", err)
 		}
@@ -140,7 +140,7 @@ func TestMuseFollowsXDGConfigHome(t *testing.T) {
 		ctx, err := BuildContext(lookupFrom(map[string]string{
 			"HOME":            "/home/user",
 			"XDG_CONFIG_HOME": "relative/config",
-		}), "/work")
+		}), "/work", "")
 		if err != nil {
 			t.Fatalf("BuildContext: %v", err)
 		}
@@ -152,7 +152,7 @@ func TestMuseFollowsXDGConfigHome(t *testing.T) {
 
 func TestVisibleSkillsCountsManagedLinks(t *testing.T) {
 	home := t.TempDir()
-	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir())
+	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestVisibleSkillsCountsManagedLinks(t *testing.T) {
 
 func TestVisibleSkillsCountsRelativeManagedLinks(t *testing.T) {
 	home := t.TempDir()
-	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir())
+	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestVisibleSkillsCountsRelativeManagedLinks(t *testing.T) {
 
 func TestVisibleSkillsIgnoresUnrelatedLinks(t *testing.T) {
 	home := t.TempDir()
-	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir())
+	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}

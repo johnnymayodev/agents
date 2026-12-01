@@ -38,7 +38,7 @@ func testContext(t *testing.T) harness.Context {
 			return home, true
 		}
 		return "", false
-	}, home)
+	}, home, "")
 	if err != nil {
 		t.Fatal(err)
 	}

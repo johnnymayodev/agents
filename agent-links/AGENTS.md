@@ -49,6 +49,8 @@ internal/cli              argument dispatch, every flow, exit-code wrapping
 internal/harness          environment/path resolution, harness definitions,
                           target-state classification, installation detection
 internal/skill            shared-skill discovery and name validation
+internal/config           config file (store path, source repo) load and save
+internal/store            store manifest, item content hash, local-edit detection
 internal/plan             planning, applying, and rendering symlink mutations
 internal/ui               plain-text Prompter and Bubble Tea wizard/matrix
 internal/runner           tests for run.sh (test-only package)
@@ -67,13 +69,24 @@ the real home directory. Preserve that seam when adding commands.
 ### Harness resolution
 
 `harness.BuildContext` resolves every path once from `HOME` (which must be set
-to an absolute path) and these optional overrides:
+to an absolute path), the store path, and these optional overrides:
 
 - `CODEX_HOME` for Codex's instructions file (skills stay at `~/.agents/skills`)
 - `HERMES_HOME` for both Hermes targets
 - an absolute `XDG_CONFIG_HOME` for Muse Code (`<xdg>/muse`)
 - `PI_CONFIG_DIR`, `OMP_PROFILE`/`PI_PROFILE`, and `PI_CODING_AGENT_DIR` for
   OMP/Pi agent directories
+
+The store path comes from `store` in
+`${XDG_CONFIG_HOME:-~/.config}/agent-links/config.json` (absolute
+`XDG_CONFIG_HOME` only, like Muse Code). A missing file or an empty `store`
+means `~/<harness.SourceDirName>`. `cli.RunWith` loads the config after
+validating `HOME`, so a bad config is a runtime error (exit `1`).
+
+The store's `.agent-links.json` manifest (`internal/store`) lists the items the
+tool installed, with their source and a content hash. Hashes cover relative
+paths, file bytes, directories, and the executable bit, not other permission
+bits; a store item that no longer matches its recorded hash has local edits.
 
 A harness counts as installed when its instructions target is already managed,
 one of its executables is on `PATH`, or one of its install directories exists.

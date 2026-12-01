@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/term"
+	"github.com/johnnymayodev/agents/agent-links/internal/config"
 	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 	"github.com/johnnymayodev/agents/agent-links/internal/plan"
 	"github.com/johnnymayodev/agents/agent-links/internal/skill"
@@ -95,7 +96,15 @@ func RunWith(args []string, opts Options) int {
 		return 0
 	}
 
-	ctx, err := harness.BuildContext(opts.LookupEnv, opts.Cwd)
+	home, err := harness.ResolveHome(opts.LookupEnv)
+	if err != nil {
+		return fail(opts.Stderr, err)
+	}
+	cfg, err := config.Load(config.Path(harness.ConfigHome(opts.LookupEnv, home)))
+	if err != nil {
+		return fail(opts.Stderr, err)
+	}
+	ctx, err := harness.BuildContext(opts.LookupEnv, opts.Cwd, cfg.Store)
 	if err != nil {
 		return fail(opts.Stderr, err)
 	}

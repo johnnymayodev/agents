@@ -12,9 +12,10 @@ import (
 	"syscall"
 )
 
-// SourceDirName is the directory under the user's home directory that holds the
-// shared instructions file and skills every harness links to. It is deliberately
-// outside every harness directory and outside the XDG config home.
+// SourceDirName is the default store: the directory under the user's home
+// directory that holds the shared instructions file and skills every harness
+// links to. It is deliberately outside every harness directory and outside the
+// XDG config home. The config file can point the store somewhere else.
 const SourceDirName = ".global-agents"
 
 // SourceFileName is the shared instructions file inside SourceDirName. It is
@@ -44,6 +45,7 @@ type Harness struct {
 // harness.
 type Context struct {
 	Home            string
+	Store           string
 	SourceFile      string
 	SourceSkillsDir string
 	CodexHome       string
@@ -72,17 +74,44 @@ const (
 // variable and whether the variable is present at all.
 type LookupEnv func(key string) (string, bool)
 
-// BuildContext resolves every path from the given environment lookup and
-// working directory. Both are injected so tests never touch the real
-// environment or working directory.
-func BuildContext(lookup LookupEnv, cwd string) (Context, error) {
+// ResolveHome returns HOME from the environment lookup. It must be set to an
+// absolute path.
+func ResolveHome(lookup LookupEnv) (string, error) {
 	home, _ := lookup("HOME")
 	if home == "" {
-		return Context{}, errors.New("HOME must be set")
+		return "", errors.New("HOME must be set")
 	}
 	if !filepath.IsAbs(home) {
-		return Context{}, errors.New("HOME must be an absolute path")
+		return "", errors.New("HOME must be an absolute path")
 	}
+	return home, nil
+}
+
+// ConfigHome returns an absolute XDG_CONFIG_HOME, or ~/.config when it is
+// unset or relative.
+func ConfigHome(lookup LookupEnv, home string) string {
+	if xdg, ok := lookup("XDG_CONFIG_HOME"); ok && filepath.IsAbs(xdg) {
+		return filepath.Clean(xdg)
+	}
+	return filepath.Join(home, ".config")
+}
+
+// BuildContext resolves every path from the given environment lookup, working
+// directory, and store. Both lookup and cwd are injected so tests never touch
+// the real environment or working directory. An empty store means the default
+// ~/SourceDirName; any other store must be absolute.
+func BuildContext(lookup LookupEnv, cwd, store string) (Context, error) {
+	home, err := ResolveHome(lookup)
+	if err != nil {
+		return Context{}, err
+	}
+	if store == "" {
+		store = filepath.Join(home, SourceDirName)
+	}
+	if !filepath.IsAbs(store) {
+		return Context{}, fmt.Errorf("store must be an absolute path: %s", store)
+	}
+	store = filepath.Clean(store)
 
 	envOr := func(key, fallback string) string {
 		if value, _ := lookup(key); value != "" {
@@ -91,16 +120,11 @@ func BuildContext(lookup LookupEnv, cwd string) (Context, error) {
 		return fallback
 	}
 
-	sourceDir := filepath.Join(home, SourceDirName)
-	sourceFile := filepath.Join(sourceDir, SourceFileName)
-	sourceSkillsDir := filepath.Join(sourceDir, SourceSkillsDirName)
+	sourceFile := filepath.Join(store, SourceFileName)
+	sourceSkillsDir := filepath.Join(store, SourceSkillsDirName)
 	codexHome := absoluteFrom(envOr("CODEX_HOME", filepath.Join(home, ".codex")), cwd)
 	hermesHome := absoluteFrom(envOr("HERMES_HOME", filepath.Join(home, ".hermes")), cwd)
-	configHome := filepath.Join(home, ".config")
-	if xdg, ok := lookup("XDG_CONFIG_HOME"); ok && filepath.IsAbs(xdg) {
-		configHome = filepath.Clean(xdg)
-	}
-	museHome := filepath.Join(configHome, "muse")
+	museHome := filepath.Join(ConfigHome(lookup, home), "muse")
 
 	ompConfigRoot := absoluteFrom(envOr("PI_CONFIG_DIR", ".omp"), home)
 
@@ -216,6 +240,7 @@ func BuildContext(lookup LookupEnv, cwd string) (Context, error) {
 	path, _ := lookup("PATH")
 	return Context{
 		Home:            home,
+		Store:           store,
 		SourceFile:      sourceFile,
 		SourceSkillsDir: sourceSkillsDir,
 		CodexHome:       codexHome,
