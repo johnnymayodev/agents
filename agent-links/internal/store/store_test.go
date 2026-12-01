@@ -184,6 +184,16 @@ func TestHash(t *testing.T) {
 		}
 	})
 
+	t.Run("rejects a symlinked root", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(a, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Hash(link); err == nil || !strings.Contains(err.Error(), "not a regular file or directory") {
+			t.Errorf("Hash error = %v", err)
+		}
+	})
+
 	t.Run("missing path", func(t *testing.T) {
 		if _, err := Hash(filepath.Join(t.TempDir(), "missing")); err == nil {
 			t.Error("Hash of a missing path unexpectedly succeeded")

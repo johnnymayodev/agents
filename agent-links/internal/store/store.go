@@ -116,20 +116,41 @@ func ItemPath(storeDir, id string) (string, error) {
 	return filepath.Join(storeDir, "skills", parts[1], parts[2]), nil
 }
 
-// Hash returns the content hash of a file or directory tree: SHA-256 over
-// each entry's slash-separated relative path, kind, and bytes, in lexical
-// order. The kind records directories, regular files, and whether a file is
-// executable; other permission bits are left out so the umask does not change
-// the hash. Symlinks and other special files are errors.
-func Hash(root string) (string, error) {
+// Hash returns the content hash of the file or directory tree at path (see
+// HashFS). A symlink at path is an error.
+func Hash(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("hash %s: %w", path, err)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return "", fmt.Errorf("hash %s: not a regular file or directory: %s", path, path)
+	}
+	sum, err := HashFS(os.DirFS(filepath.Dir(path)), filepath.Base(path))
+	if err != nil {
+		return "", fmt.Errorf("hash %s: %w", path, err)
+	}
+	return sum, nil
+}
+
+// HashFS returns the content hash of the file or directory tree at root in
+// fsys: SHA-256 over each entry's slash-separated path relative to root,
+// kind, and bytes, in lexical order. The kind records directories, regular
+// files, and whether a file is executable; other permission bits are left out
+// so the umask does not change the hash. Symlinks and other special files are
+// errors.
+func HashFS(fsys fs.FS, root string) (string, error) {
 	sum := sha256.New()
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(fsys, root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
+		rel := "."
+		if name != root {
+			rel = strings.TrimPrefix(name, root+"/")
+			if root == "." {
+				rel = name
+			}
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -145,14 +166,14 @@ func Hash(root string) (string, error) {
 		case info.Mode().IsRegular():
 			kind = "f"
 		default:
-			return fmt.Errorf("not a regular file or directory: %s", path)
+			return fmt.Errorf("not a regular file or directory: %s", name)
 		}
-		fmt.Fprintf(sum, "%s\x00%s\x00", filepath.ToSlash(rel), kind)
+		fmt.Fprintf(sum, "%s\x00%s\x00", rel, kind)
 		if kind == "d" {
 			return nil
 		}
 
-		file, err := os.Open(path)
+		file, err := fsys.Open(name)
 		if err != nil {
 			return err
 		}
@@ -162,7 +183,7 @@ func Hash(root string) (string, error) {
 		return err
 	})
 	if err != nil {
-		return "", fmt.Errorf("hash %s: %w", root, err)
+		return "", err
 	}
 	return "sha256:" + hex.EncodeToString(sum.Sum(nil)), nil
 }

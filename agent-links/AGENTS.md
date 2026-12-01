@@ -51,6 +51,7 @@ internal/harness          environment/path resolution, harness definitions,
 internal/skill            shared-skill discovery and name validation
 internal/config           config file (store path, source repo) load and save
 internal/store            store manifest, item content hash, local-edit detection
+internal/catalog          source catalogs (local checkout or GitHub tarball)
 internal/plan             planning, applying, and rendering symlink mutations
 internal/ui               plain-text Prompter and Bubble Tea wizard/matrix
 internal/runner           tests for run.sh (test-only package)
@@ -87,6 +88,15 @@ The store's `.agent-links.json` manifest (`internal/store`) lists the items the
 tool installed, with their source and a content hash. Hashes cover relative
 paths, file bytes, directories, and the executable bit, not other permission
 bits; a store item that no longer matches its recorded hash has local edits.
+
+`internal/catalog` lists `AGENTS.global.md` and every
+`skills/<group>/<name>` with a regular `SKILL.md` from a source, read through
+`fs.FS`: `LocalSource` for a checkout, or `FetchTarball` for one in-memory
+GitHub tarball from `codeload.github.com`. The tarball reader rejects unsafe
+names, entries outside the single top-level directory, and links or special
+files where they would be kept, and caps the stream, kept bytes, and file
+size. Skill names must be unique across groups; duplicates are unavailable.
+Tests serve crafted tarballs from `httptest`; no test uses the network.
 
 A harness counts as installed when its instructions target is already managed,
 one of its executables is on `PATH`, or one of its install directories exists.
