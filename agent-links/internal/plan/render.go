@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 )
 
 // RenderLinkPlan renders the link plan the way the CLI prints it, without a

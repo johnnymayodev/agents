@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 )
 
 func testContext(t *testing.T) harness.Context {

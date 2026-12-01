@@ -1,4 +1,4 @@
-module github.com/johnnymayodev/Global-AGENTS.md
+module github.com/johnnymayodev/agents/agent-links
 
 go 1.27.2
 

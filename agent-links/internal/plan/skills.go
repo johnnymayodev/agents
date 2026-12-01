@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/skill"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/skill"
 )
 
 // SkillCell is one skill/harness pair in a skills plan.

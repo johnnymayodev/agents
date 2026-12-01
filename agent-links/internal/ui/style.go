@@ -8,7 +8,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 )
 
 // The interactive screens share one look, in the spirit of the Bubble Tea

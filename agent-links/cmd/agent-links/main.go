@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/cli"
+	"github.com/johnnymayodev/agents/agent-links/internal/cli"
 )
 
 func main() {

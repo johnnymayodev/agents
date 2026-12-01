@@ -3,7 +3,7 @@ package plan
 import (
 	"fmt"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 )
 
 // RenderSkillLinkPlan renders a one-skill link plan, without a trailing

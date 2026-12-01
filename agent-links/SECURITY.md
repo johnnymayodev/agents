@@ -26,7 +26,7 @@ Reports are handled on a best-effort basis.
 - **Artifact attestations bind assets to this repository.** The release
   workflow attests the four binaries, the four checksum files, and the staged
   `run.sh`, tying them to the release workflow and the tagged commit. Verify
-  with `gh attestation verify <asset> --repo johnnymayodev/Global-AGENTS.md`;
+  with `gh attestation verify <asset> --repo johnnymayodev/agents`;
   see [Verify a release](README.md#verify-a-release). Releases published before
   attestations were added, and older releases without a `run.sh` asset, have no
   attestation.

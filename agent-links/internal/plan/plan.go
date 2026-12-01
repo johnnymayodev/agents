@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 )
 
 // LinkPlan is the planned linking work for a set of harnesses.

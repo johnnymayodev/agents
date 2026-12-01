@@ -17,7 +17,7 @@ symlinks are never overwritten.
 One-shot, no install, no `PATH` changes:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/johnnymayodev/Global-AGENTS.md/main/run.sh | bash
+curl -fsSL https://raw.githubusercontent.com/johnnymayodev/agents/main/agent-links/run.sh | bash
 ```
 
 Swap `main` for a tag or commit SHA to pin the script.
@@ -40,7 +40,7 @@ mkdir -p ~/.local/bin
 
 ```sh
 curl -fsSL -o ~/.local/bin/agent-links \
-  "https://github.com/johnnymayodev/Global-AGENTS.md/releases/download/$tag/agent-links-$target"
+  "https://github.com/johnnymayodev/agents/releases/download/$tag/agent-links-$target"
 ```
 
 ```sh
@@ -50,17 +50,17 @@ chmod +x ~/.local/bin/agent-links
 With Go 1.27.2+, install from source instead:
 
 ```sh
-GOBIN=~/.local/bin go install github.com/johnnymayodev/Global-AGENTS.md/cmd/agent-links@latest
+GOBIN=~/.local/bin go install github.com/johnnymayodev/agents/agent-links/cmd/agent-links@latest
 ```
 
 Or build from a checkout:
 
 ```sh
-git clone https://github.com/johnnymayodev/Global-AGENTS.md.git
+git clone https://github.com/johnnymayodev/agents.git
 ```
 
 ```sh
-cd Global-AGENTS.md
+cd agents/agent-links
 ```
 
 ```sh
@@ -155,8 +155,8 @@ The runner passes these through and adds `2` (unsupported platform), `126`/`127`
 ## Development
 
 ```sh
-git clone https://github.com/johnnymayodev/Global-AGENTS.md.git
-cd Global-AGENTS.md
+git clone https://github.com/johnnymayodev/agents.git
+cd agents/agent-links
 go run ./cmd/agent-links
 
 gofmt -l .
@@ -172,5 +172,5 @@ Tests are hermetic; point `HOME` at a temp directory for manual runs.
 - Releases are tag-driven; bump `version=` in `run.sh` and push the matching
   `vX.Y.Z` tag.
 - Verify any asset with
-  `gh attestation verify <file> --repo johnnymayodev/Global-AGENTS.md`.
+  `gh attestation verify <file> --repo johnnymayodev/agents`.
 - See [`SECURITY.md`](SECURITY.md) for reporting and what checksums prove.

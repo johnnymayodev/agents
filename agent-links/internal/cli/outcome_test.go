@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/ui"
+	"github.com/johnnymayodev/agents/agent-links/internal/ui"
 )
 
 func TestWizardOutcome(t *testing.T) {

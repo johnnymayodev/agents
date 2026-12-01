@@ -13,6 +13,11 @@ concurrency:
 permissions:
   contents: read
 
+# agent-links is a Go module in a subdirectory of this monorepo.
+defaults:
+  run:
+    working-directory: agent-links
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -24,7 +29,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          go-version-file: agent-links/go.mod
+          cache-dependency-path: agent-links/go.sum
           cache: true
       - name: Verify module checksums
         if: runner.os == 'Linux'
@@ -65,7 +71,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
-          path: coverage.out
+          path: agent-links/coverage.out
           retention-days: 7
           if-no-files-found: error
       - name: Run tests
@@ -82,7 +88,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          go-version-file: agent-links/go.mod
+          cache-dependency-path: agent-links/go.sum
           cache: true
       - name: Cross-build all release targets
         run: |
@@ -90,13 +97,13 @@ jobs:
             sh build.sh "$target"
           done
       - name: Generate checksums
-        working-directory: dist
+        working-directory: agent-links/dist
         run: |
           for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
             sha256sum "agent-links-$target" > "checksums-$target.txt"
           done
       - name: Verify release asset architectures
-        working-directory: dist
+        working-directory: agent-links/dist
         run: |
           # Token matching keeps this independent of the `file` implementation
           # (Apple and GNU format Mach-O headers differently).
@@ -118,7 +125,7 @@ jobs:
           require_tokens agent-links-linux-arm64 'ELF' 'aarch64' 'statically linked'
           require_tokens agent-links-linux-x64 'ELF' 'x86-64' 'statically linked'
       - name: Verify checksum files
-        working-directory: dist
+        working-directory: agent-links/dist
         run: |
           for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
             sha256sum --strict -c "checksums-$target.txt"
@@ -130,7 +137,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          go-version-file: agent-links/go.mod
+          cache-dependency-path: agent-links/go.sum
           cache: true
       - name: Install shellcheck
         run: sudo apt-get update && sudo apt-get install --yes shellcheck

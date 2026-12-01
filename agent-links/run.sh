@@ -4,7 +4,7 @@ set -eu
 # Standalone runner for agent-links.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/johnnymayodev/Global-AGENTS.md/main/run.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/johnnymayodev/agents/main/agent-links/run.sh | bash
 #
 # For a fixed release, replace `main` with the release tag (for example
 # `vX.Y.Z`) or a commit SHA. The version= line below pins the release assets.
@@ -16,7 +16,7 @@ set -eu
 # runs with the caller's arguments, working directory, environment, and umask.
 # No runtime, PATH change, or installation is required.
 
-repository=johnnymayodev/Global-AGENTS.md
+repository=johnnymayodev/agents
 version=0.5.4
 
 os=$(uname -s)

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/cli"
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/cli"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 )
 
 // updateGolden rewrites the golden files with -update.

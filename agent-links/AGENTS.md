@@ -27,8 +27,11 @@ never overwrites an existing file, directory, or unrelated symlink.
 supported-harness table, exit codes, and installation. Keep it in sync with
 behavior changes; this file is the contributor/agent guide.
 
-The module path is `github.com/johnnymayodev/Global-AGENTS.md` (the repository
-name itself contains `.md`). The entry point is `cmd/agent-links`.
+This module lives in the `agent-links/` directory of the `johnnymayodev/agents`
+monorepo; run every Go and shell command below from `agent-links/`. The module
+path is `github.com/johnnymayodev/agents/agent-links` and the entry point is
+`cmd/agent-links`. The GitHub workflows live at the repository root in
+`.github/workflows/`.
 
 ## How it works
 

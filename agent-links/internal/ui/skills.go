@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/skill"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/skill"
 )
 
 // MatrixCell is one skill/harness cell in the skills picker.

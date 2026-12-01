@@ -16,7 +16,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 )
 
 // Prompter runs the interactions: the Bubble Tea models in tui.go when stdin

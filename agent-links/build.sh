@@ -75,6 +75,6 @@ fi
 
 CGO_ENABLED=0 GOOS="$os" GOARCH="$goarch" exec go build \
   -trimpath \
-  -ldflags "-s -w -X github.com/johnnymayodev/Global-AGENTS.md/internal/cli.Version=$version" \
+  -ldflags "-s -w -X github.com/johnnymayodev/agents/agent-links/internal/cli.Version=$version" \
   -o "$outfile" \
   ./cmd/agent-links

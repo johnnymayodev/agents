@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/skill"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/skill"
 )
 
 func makeSkillDir(t *testing.T, root, name string) string {

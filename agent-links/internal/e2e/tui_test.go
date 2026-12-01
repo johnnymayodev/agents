@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	binaryPath = filepath.Join(dir, "agent-links")
-	build := exec.Command("go", "build", "-o", binaryPath, "github.com/johnnymayodev/Global-AGENTS.md/cmd/agent-links")
+	build := exec.Command("go", "build", "-o", binaryPath, "github.com/johnnymayodev/agents/agent-links/cmd/agent-links")
 	if output, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "go build: %v\n%s", err, output)
 		os.RemoveAll(dir)

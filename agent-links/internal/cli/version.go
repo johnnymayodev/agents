@@ -9,7 +9,7 @@ import (
 
 // Version is the release version stamped at build time with
 //
-//	go build -ldflags "-X github.com/johnnymayodev/Global-AGENTS.md/internal/cli.Version=0.5.2"
+//	go build -ldflags "-X github.com/johnnymayodev/agents/agent-links/internal/cli.Version=0.5.2"
 //
 // build.sh reads the value from run.sh's version= line. It stays empty for a
 // local build, where the module version (if any) is used instead.

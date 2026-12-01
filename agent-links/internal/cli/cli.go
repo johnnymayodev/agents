@@ -11,10 +11,10 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/term"
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/plan"
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/skill"
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/ui"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/plan"
+	"github.com/johnnymayodev/agents/agent-links/internal/skill"
+	"github.com/johnnymayodev/agents/agent-links/internal/ui"
 )
 
 // usage is printed to stdout for --help and to stderr for invalid usage.

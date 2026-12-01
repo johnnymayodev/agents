@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-const repository = "johnnymayodev/Global-AGENTS.md"
+const repository = "johnnymayodev/agents"
 
 // systemPath is the trusted tail of every fixture PATH; the stub bin directory
 // is prepended to it.

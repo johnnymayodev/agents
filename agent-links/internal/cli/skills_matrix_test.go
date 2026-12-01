@@ -3,8 +3,8 @@ package cli
 import (
 	"testing"
 
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/harness"
-	"github.com/johnnymayodev/Global-AGENTS.md/internal/ui"
+	"github.com/johnnymayodev/agents/agent-links/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/ui"
 )
 
 func TestMatrixPlanCellsPreservesUnavailable(t *testing.T) {
