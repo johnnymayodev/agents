@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -9,34 +10,13 @@ import (
 )
 
 func TestWizardOutcome(t *testing.T) {
-	notice := []string{"Created blank instructions file: /tmp/AGENTS.md"}
 	cases := []struct {
 		name   string
 		result ui.WizardResult
 		want   string
 	}{
 		{name: "cancelled", result: ui.WizardResult{Cancelled: true}, want: "Cancelled. No changes made."},
-		{
-			name:   "cancelled after setup",
-			result: ui.WizardResult{Cancelled: true, Created: true},
-			want:   "Cancelled. No links were changed.",
-		},
-		{
-			name:   "cancelled with notices but no creation",
-			result: ui.WizardResult{Cancelled: true, Notices: notice},
-			want:   "Cancelled. No changes made.",
-		},
 		{name: "no changes", result: ui.WizardResult{NoChanges: true}, want: "No changes made."},
-		{
-			name:   "no changes after setup",
-			result: ui.WizardResult{NoChanges: true, Created: true},
-			want:   "No links were changed.",
-		},
-		{
-			name:   "no changes with notices but no creation",
-			result: ui.WizardResult{NoChanges: true, Notices: notice},
-			want:   "No changes made.",
-		},
 		{name: "applied", result: ui.WizardResult{Applied: true}, want: ""},
 		{name: "unfinished", result: ui.WizardResult{}, want: ""},
 	}
@@ -57,13 +37,9 @@ func TestFinishWizard(t *testing.T) {
 		wantCalled bool
 	}{
 		{
-			name: "notices then outcome",
-			result: ui.WizardResult{
-				Notices:   []string{"Created blank instructions file: /tmp/AGENTS.md"},
-				Cancelled: true,
-				Created:   true,
-			},
-			want: "Created blank instructions file: /tmp/AGENTS.md\nCancelled. No links were changed.\n",
+			name:   "cancelled",
+			result: ui.WizardResult{Cancelled: true},
+			want:   "Cancelled. No changes made.\n",
 		},
 		{
 			name:   "no changes",
@@ -73,11 +49,10 @@ func TestFinishWizard(t *testing.T) {
 		{
 			name: "applied prints the summary before applying",
 			result: ui.WizardResult{
-				Notices: []string{"notice"},
 				Applied: true,
 				Review:  ui.Review{Summary: "Confirmation received; applying plan (create 1 symlink(s))."},
 			},
-			want:       "notice\nConfirmation received; applying plan (create 1 symlink(s)).\napplied\n",
+			want:       "Confirmation received; applying plan (create 1 symlink(s)).\napplied\n",
 			wantCalled: true,
 		},
 		{name: "unfinished prints nothing", result: ui.WizardResult{}, want: ""},
@@ -87,12 +62,12 @@ func TestFinishWizard(t *testing.T) {
 			var out strings.Builder
 			called := false
 			result := tc.result
-			result.Review.Apply = func() error {
+			result.Review.Apply = func(stdout, _ io.Writer) error {
 				called = true
-				out.WriteString("applied\n")
+				io.WriteString(stdout, "applied\n")
 				return nil
 			}
-			if err := finishWizard(result, &out); err != nil {
+			if err := finishWizard(result, ui.Prompter{Out: &out, Err: io.Discard}); err != nil {
 				t.Fatalf("finishWizard() error = %v", err)
 			}
 			if got := out.String(); got != tc.want {
@@ -111,11 +86,11 @@ func TestFinishWizardReturnsApplyError(t *testing.T) {
 		Applied: true,
 		Review: ui.Review{
 			Summary: "summary",
-			Apply:   func() error { return wantErr },
+			Apply:   func(io.Writer, io.Writer) error { return wantErr },
 		},
 	}
 	var out strings.Builder
-	if err := finishWizard(result, &out); !errors.Is(err, wantErr) {
+	if err := finishWizard(result, ui.Prompter{Out: &out, Err: io.Discard}); !errors.Is(err, wantErr) {
 		t.Fatalf("finishWizard() error = %v, want %v", err, wantErr)
 	}
 	if got := out.String(); got != "summary\n" {

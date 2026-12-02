@@ -100,25 +100,38 @@ var errReported = errors.New("reported")
 // offlineError.
 func openSource(opts Options, cfg config.Config, flags sourceFlags) (*catalog.Source, error) {
 	if flags.hasSource {
-		path := flags.source
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(opts.Cwd, path)
-		}
-		path = filepath.Clean(path)
-		if !isCheckout(path) {
-			return nil, fmt.Errorf("not an agents checkout: %s (no %s or skills/)", path, harness.SourceFileName)
-		}
-		return catalog.LocalSource(path)
+		return localSource(opts, flags.source)
 	}
+	repo, err := sourceRepo(cfg, flags)
+	if err != nil {
+		return nil, err
+	}
+	return fetchRepo(opts, repo)
+}
 
+// localSource opens the checkout at path, relative to the working directory.
+func localSource(opts Options, path string) (*catalog.Source, error) {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(opts.Cwd, path)
+	}
+	path = filepath.Clean(path)
+	if !isCheckout(path) {
+		return nil, fmt.Errorf("not an agents checkout: %s (no %s or skills/)", path, harness.SourceFileName)
+	}
+	return catalog.LocalSource(path)
+}
+
+// sourceRepo is the --repo value, or the configured repository.
+func sourceRepo(cfg config.Config, flags sourceFlags) (catalog.Repo, error) {
 	spec := cfg.Repo
 	if flags.hasRepo {
 		spec = flags.repo
 	}
-	repo, err := catalog.ParseRepo(spec)
-	if err != nil {
-		return nil, err
-	}
+	return catalog.ParseRepo(spec)
+}
+
+// fetchRepo downloads repo as one tarball. A failure is an offlineError.
+func fetchRepo(opts Options, repo catalog.Repo) (*catalog.Source, error) {
 	client := opts.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: fetchTimeout}
@@ -149,18 +162,18 @@ func isCheckout(path string) bool {
 // the source cannot be downloaded it prints the installed items, reports
 // that it is offline on stderr, and fails.
 func catalogListFlow(ctx harness.Context, p ui.Prompter, opts Options, cfg config.Config, flags sourceFlags) error {
-	manifest, err := store.LoadManifest(ctx.Store)
-	if err != nil {
+	if _, err := store.LoadManifest(ctx.Store); err != nil {
 		return err
 	}
 
 	src, err := openSource(opts, cfg, flags)
 	var offline offlineError
 	if errors.As(err, &offline) {
-		rows, _, err := catalogRows(ctx, manifest, nil)
+		entries, err := catalogEntries(ctx, nil)
 		if err != nil {
 			return err
 		}
+		rows, _ := catalogRows(entries)
 		storePath := harness.DisplayPath(ctx.Store, ctx.Home)
 		printCatalog(p, "Installed items: "+storePath, storePath, rows, nil)
 		fmt.Fprintf(p.Err, "offline: %v; showing installed items only\n", offline.err)
@@ -170,14 +183,11 @@ func catalogListFlow(ctx harness.Context, p ui.Prompter, opts Options, cfg confi
 		return err
 	}
 
-	items, err := src.Catalog()
+	entries, err := catalogEntries(ctx, src)
 	if err != nil {
 		return err
 	}
-	rows, notes, err := catalogRows(ctx, manifest, items)
-	if err != nil {
-		return err
-	}
+	rows, notes := catalogRows(entries)
 	printCatalog(p, "Catalog: "+src.Label, src.Label, rows, notes)
 	return nil
 }
@@ -192,9 +202,19 @@ func printCatalog(p ui.Prompter, title, where string, rows []ui.CatalogRow, note
 	fmt.Fprintln(p.Out, ui.RenderCatalogTable(title, rows, notes))
 }
 
-// catalogRows merges the source items with the installed ones. items is nil
+// catalogEntries merges the source items with the installed ones. src is nil
 // when offline, which lists installed items only.
-func catalogRows(ctx harness.Context, manifest store.Manifest, items []catalog.Item) ([]ui.CatalogRow, []string, error) {
+func catalogEntries(ctx harness.Context, src *catalog.Source) ([]ui.CatalogEntry, error) {
+	manifest, err := store.LoadManifest(ctx.Store)
+	if err != nil {
+		return nil, err
+	}
+	var items []catalog.Item
+	if src != nil {
+		if items, err = src.Catalog(); err != nil {
+			return nil, err
+		}
+	}
 	offered := make(map[string]catalog.Item, len(items))
 	all := append([]catalog.Item(nil), items...)
 	for _, it := range items {
@@ -210,39 +230,52 @@ func catalogRows(ctx harness.Context, manifest store.Manifest, items []catalog.I
 	}
 	catalog.SortItems(all)
 
-	var rows []ui.CatalogRow
-	var unavailable, unmanaged []string
+	entries := make([]ui.CatalogEntry, 0, len(all))
 	for _, it := range all {
-		row := ui.CatalogRow{Item: it.Name, Group: it.Group}
+		entry := ui.CatalogEntry{ID: it.ID, Name: it.Name, Group: it.Group}
 		if it.Kind == catalog.Instructions {
-			row.Group = "instructions"
+			entry.Group = "instructions"
 		}
 		source, inSource := offered[it.ID]
-		if source.Unavailable != "" {
-			row.Item += " (unavailable)"
-			unavailable = append(unavailable, it.ID+": "+source.Unavailable)
-		}
+		entry.Unavailable = source.Unavailable
 
-		if entry, installed := manifest.Find(it.ID); installed {
-			row.Installed = true
-			switch {
-			case items != nil && !inSource:
-				row.UpdateText = "not in source"
-			case inSource && source.Unavailable == "" && source.Hash != entry.Hash:
-				row.Update = true
-			}
-			edited, err := store.HasLocalEdits(ctx.Store, entry)
-			row.LocalEdits = edited || err != nil
+		if installed, ok := manifest.Find(it.ID); ok {
+			entry.Installed = true
+			entry.NotInSource = src != nil && !inSource
+			entry.Update = inSource && source.Unavailable == "" && source.Hash != installed.Hash
+			edited, err := store.HasLocalEdits(ctx.Store, installed)
+			entry.LocalEdits = edited || err != nil
 		} else {
 			path, err := store.ItemPath(ctx.Store, it.ID)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			if _, err := os.Lstat(path); err == nil {
-				unmanaged = append(unmanaged, it.ID+": present in the store but not managed (download adopts it if identical)")
+				entry.Unmanaged = true
 			}
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+// catalogRows turns the entries into the --list table rows and notes.
+func catalogRows(entries []ui.CatalogEntry) ([]ui.CatalogRow, []string) {
+	var rows []ui.CatalogRow
+	var unavailable, unmanaged []string
+	for _, e := range entries {
+		row := ui.CatalogRow{Item: e.Name, Group: e.Group, Installed: e.Installed, Update: e.Update, LocalEdits: e.LocalEdits}
+		if e.Unavailable != "" {
+			row.Item += " (unavailable)"
+			unavailable = append(unavailable, e.ID+": "+e.Unavailable)
+		}
+		if e.NotInSource {
+			row.UpdateText = "not in source"
+		}
+		if e.Unmanaged {
+			unmanaged = append(unmanaged, e.ID+": present in the store but not managed (download adopts it if identical)")
 		}
 		rows = append(rows, row)
 	}
-	return rows, append(unavailable, unmanaged...), nil
+	return rows, append(unavailable, unmanaged...)
 }

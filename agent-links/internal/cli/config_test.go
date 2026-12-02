@@ -217,3 +217,21 @@ func TestCatalogListDownloadsRepo(t *testing.T) {
 		}
 	})
 }
+
+func TestCatalogListEmptySourceMarksInstalledItems(t *testing.T) {
+	home := t.TempDir()
+	emptyCheckout(t, home)
+	storeDir := filepath.Join(home, harness.SourceDirName)
+	mustMkdirAll(t, storeDir)
+	mustWriteFile(t, filepath.Join(storeDir, "AGENTS.global.md"), "rules\n")
+	err := store.SaveManifest(storeDir, store.Manifest{Items: []store.Entry{
+		{ID: "instructions", Source: "local:x", Hash: mustHash(t, filepath.Join(storeDir, "AGENTS.global.md"))},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runCatalog(t, home, notFoundServer(t), "catalog", "--list", "--source", "src")
+	if code != 0 || !strings.Contains(stdout, "not in source") {
+		t.Errorf("exit %d, stdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+}

@@ -97,6 +97,14 @@ func (t theme) card(pad, inner int, subtitle string, sections []string, helpLine
 	return t.frame.Padding(0, pad).Render(strings.Join(lines, "\n"))
 }
 
+// tabCard is card with the tab bar above the subtitle.
+func (t theme) tabCard(pad, inner int, tabBar, subtitle string, sections []string, helpLine string) string {
+	lines := []string{"", t.chip.Render(chipText), "", tabBar, t.faint.Render(subtitle), ""}
+	lines = append(lines, sections...)
+	lines = append(lines, "", t.rule(inner), helpLine)
+	return t.frame.Padding(0, pad).Render(strings.Join(lines, "\n"))
+}
+
 // rule is a faint horizontal divider across the card's content width.
 func (t theme) rule(inner int) string {
 	return t.faint.Render(strings.Repeat("─", inner))

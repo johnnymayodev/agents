@@ -190,7 +190,7 @@ func (m *wizard) matrixVisibleRows() int {
 	if h <= 0 {
 		h = 24
 	}
-	visible := h - fixedLines
+	visible := h - fixedLines - m.extraLines
 	if visible < 1 {
 		visible = 1
 	}

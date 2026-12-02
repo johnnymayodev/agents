@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image/color"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -116,7 +117,7 @@ func applyReview(record *map[string]bool) func(map[string]bool) (Review, bool, e
 		return Review{
 			Text:    "Apply plan:\n  Create these symlinks",
 			Summary: "Confirmation received; applying plan (create 1 symlink(s)).",
-			Apply:   func() error { return nil },
+			Apply:   func(io.Writer, io.Writer) error { return nil },
 		}, true, nil
 	}
 }
@@ -400,381 +401,9 @@ func TestWizardAdaptsToBackgroundColor(t *testing.T) {
 	}
 }
 
-func TestWizardSetupBlankThenSelect(t *testing.T) {
-	ctx := testContext(t)
-	m := newWizard(WizardFlow{
-		Harnesses: testHarnesses(ctx),
-		Ctx:       ctx,
-		Setup:     true,
-		Review:    applyReview(nil),
-	})
-
-	if m.step != stepSetup {
-		t.Fatalf("step = %v, want setup", m.step)
-	}
-	view := viewText(m)
-	for _, want := range []string{
-		"No shared instructions file found at",
-		"Copy an existing instructions file",
-		"Create a blank AGENTS.global.md",
-		"Cancel",
-	} {
-		if !strings.Contains(flatText(m), want) && !strings.Contains(view, want) {
-			t.Errorf("setup view is missing %q:\n%s", want, view)
-		}
-	}
-
-	// The 2 accelerator still works.
-	if _, cmd := m.Update(keyRune('2')); cmd != nil {
-		t.Fatal("creating a blank file should not quit the wizard")
-	}
-	if _, err := os.Stat(ctx.SourceFile); err != nil {
-		t.Fatalf("blank source file not created: %v", err)
-	}
-	if m.step != stepSelect {
-		t.Fatalf("step = %v, want select after setup", m.step)
-	}
-	if result := m.result(); !result.Created || len(result.Notices) != 1 || !strings.Contains(result.Notices[0], "Created blank instructions file: "+ctx.SourceFile) {
-		t.Fatalf("result = %+v, want Created with the created notice", result)
-	}
-	if !strings.Contains(viewText(m), "Link your shared instructions into each harness.") {
-		t.Errorf("select view not shown after setup:\n%s", viewText(m))
-	}
-}
-
-func TestWizardSetupMenuNavigationAndCancel(t *testing.T) {
-	ctx := testContext(t)
-
-	t.Run("down then enter creates a blank file", func(t *testing.T) {
-		m := newWizard(WizardFlow{Harnesses: testHarnesses(ctx), Ctx: ctx, Setup: true, Review: applyReview(nil)})
-		m.Update(keyDown())
-		if _, cmd := m.Update(keyEnter()); cmd != nil {
-			t.Fatal("creating a blank file should not quit the wizard")
-		}
-		if _, err := os.Stat(ctx.SourceFile); err != nil {
-			t.Fatalf("blank source file not created: %v", err)
-		}
-	})
-
-	t.Run("esc cancels", func(t *testing.T) {
-		m := newWizard(WizardFlow{Harnesses: testHarnesses(ctx), Ctx: ctx, Setup: true, Review: applyReview(nil)})
-		_, cmd := m.Update(keyEsc())
-		assertQuits(t, cmd)
-		if result := m.result(); !result.Cancelled {
-			t.Fatalf("result = %+v, want cancelled", result)
-		}
-	})
-
-	t.Run("q cancels", func(t *testing.T) {
-		m := newWizard(WizardFlow{Harnesses: testHarnesses(ctx), Ctx: ctx, Setup: true, Review: applyReview(nil)})
-		_, cmd := m.Update(keyRune('q'))
-		assertQuits(t, cmd)
-		if result := m.result(); !result.Cancelled {
-			t.Fatalf("result = %+v, want cancelled", result)
-		}
-	})
-
-	t.Run("enter on Cancel cancels", func(t *testing.T) {
-		m := newWizard(WizardFlow{Harnesses: testHarnesses(ctx), Ctx: ctx, Setup: true, Review: applyReview(nil)})
-		m.Update(keyUp()) // wraps to Cancel
-		_, cmd := m.Update(keyEnter())
-		assertQuits(t, cmd)
-		if result := m.result(); !result.Cancelled {
-			t.Fatalf("result = %+v, want cancelled", result)
-		}
-	})
-}
-
-func TestWizardSetupCopyPath(t *testing.T) {
-	ctx := testContext(t)
-	selected := filepath.Join(ctx.Home, "notes", "AGENTS.md")
-	if err := os.MkdirAll(filepath.Dir(selected), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(selected, []byte("# Shared\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	m := newWizard(WizardFlow{Harnesses: testHarnesses(ctx), Ctx: ctx, Setup: true, Review: applyReview(nil)})
-	m.Update(keyRune('1'))
-	if m.setup.step != setupCopyPath {
-		t.Fatalf("setup step = %v, want copy path", m.setup.step)
-	}
-	if !strings.Contains(viewText(m), "Path to the existing instructions file") {
-		t.Errorf("path prompt not shown:\n%s", viewText(m))
-	}
-
-	// Live validation: an invalid path shows the message and enter holds.
-	missing := filepath.Join(ctx.Home, "missing.md")
-	m.setup.input.SetValue(missing)
-	if !strings.Contains(flatText(m), "not found: "+missing) {
-		t.Errorf("validation message not shown:\n%s", viewText(m))
-	}
-	if _, cmd := m.Update(keyEnter()); cmd != nil {
-		t.Fatal("an invalid path should not quit the program")
-	}
-	if _, err := os.Stat(ctx.SourceFile); err == nil {
-		t.Fatal("source file should not exist after an invalid path")
-	}
-
-	// A valid path shows the green check and copies on enter.
-	m.setup.input.SetValue(selected)
-	if !strings.Contains(viewText(m), "✓ file exists") {
-		t.Errorf("valid-path check not shown:\n%s", viewText(m))
-	}
-	if _, cmd := m.Update(keyEnter()); cmd != nil {
-		t.Fatal("copying should not quit the wizard")
-	}
-	if m.step != stepSelect {
-		t.Fatalf("step = %v, want select after copy", m.step)
-	}
-	result := m.result()
-	want := "Created " + ctx.SourceFile + " from " + selected
-	if !result.Created || len(result.Notices) != 1 || result.Notices[0] != want {
-		t.Fatalf("result = %+v, want Created with notice %q", result, want)
-	}
-	contents, err := os.ReadFile(ctx.SourceFile)
-	if err != nil || string(contents) != "# Shared\n" {
-		t.Fatalf("source contents = %q, %v", contents, err)
-	}
-
-	t.Run("esc backs out to the menu", func(t *testing.T) {
-		fresh := newWizard(WizardFlow{Harnesses: testHarnesses(ctx), Ctx: ctx, Setup: true, Review: applyReview(nil)})
-		fresh.Update(keyRune('1'))
-		_, cmd := fresh.Update(keyEsc())
-		if cmd != nil || fresh.cancelled {
-			t.Fatalf("esc in the path step should return to the menu; cancelled = %v", fresh.cancelled)
-		}
-		if fresh.setup.step != setupMenu {
-			t.Fatalf("setup step = %v, want menu", fresh.setup.step)
-		}
-	})
-
-	t.Run("ctrl+c in the path step cancels", func(t *testing.T) {
-		fresh := newWizard(WizardFlow{Harnesses: testHarnesses(ctx), Ctx: ctx, Setup: true, Review: applyReview(nil)})
-		fresh.Update(keyRune('1'))
-		_, cmd := fresh.Update(keyCtrlC())
-		assertQuits(t, cmd)
-		if result := fresh.result(); !result.Cancelled {
-			t.Fatalf("result = %+v, want cancelled", result)
-		}
-	})
-}
-
-func newLaunchSelectWizard(t *testing.T, ctx harness.Context, initial map[string]bool) *wizard {
-	t.Helper()
-	return newWizard(WizardFlow{
-		Harnesses: testHarnesses(ctx),
-		Ctx:       ctx,
-		Initial:   initial,
-		Launch:    true,
-		Review:    applyReview(nil),
-	})
-}
-
-func TestLaunchSelectEscReturnsToMode(t *testing.T) {
-	ctx := testContext(t)
-	m := newLaunchSelectWizard(t, ctx, map[string]bool{"beta": true})
-	m.Update(keyRune('1'))
-	if m.step != stepSelect || !m.modeChosen {
-		t.Fatalf("step = %v, modeChosen = %v; want the picker", m.step, m.modeChosen)
-	}
-
-	m.Update(keyDown())
-	m.Update(keyDown())
-	m.Update(keySpace()) // gamma on
-	_, cmd := m.Update(keyEsc())
-	if cmd != nil || m.cancelled {
-		t.Fatalf("esc at launch select should return to the mode menu; cancelled = %v", m.cancelled)
-	}
-	if m.step != stepMode || m.modeChosen || m.blocked != nil {
-		t.Fatalf("step = %v, modeChosen = %v, blocked = %v", m.step, m.modeChosen, m.blocked)
-	}
-	if m.cursor != 2 {
-		t.Errorf("cursor = %d, want 2", m.cursor)
-	}
-	selection := m.Selection()
-	if !selection["beta"] || !selection["gamma"] {
-		t.Errorf("selection = %v, want beta and gamma", selection)
-	}
-}
-
-func TestLaunchReviewEscBacksThroughSelectToMode(t *testing.T) {
-	ctx := testContext(t)
-	m := newLaunchSelectWizard(t, ctx, nil)
-	m.Update(keyRune('1'))
-	m.Update(keySpace())
-	m.Update(keyEnter())
-	if m.step != stepReview {
-		t.Fatalf("step = %v, want review", m.step)
-	}
-
-	m.Update(keyEsc())
-	if m.step != stepSelect || !m.Selection()["alpha"] {
-		t.Fatalf("step = %v, selection = %v; want select with alpha", m.step, m.Selection())
-	}
-	m.Update(keyEsc())
-	if m.step != stepMode || m.modeChosen {
-		t.Fatalf("step = %v, modeChosen = %v; want the mode menu", m.step, m.modeChosen)
-	}
-	if !m.Selection()["alpha"] {
-		t.Error("selection was lost after returning to the mode menu")
-	}
-}
-
-func TestLaunchSetupMenuEscReturnsToMode(t *testing.T) {
-	ctx := testContext(t)
-	m := newWizard(WizardFlow{Harnesses: testHarnesses(ctx), Ctx: ctx, Launch: true, Setup: true, Review: applyReview(nil)})
-	m.Update(keyRune('1'))
-	if m.step != stepSetup {
-		t.Fatalf("step = %v, want setup", m.step)
-	}
-
-	_, cmd := m.Update(keyEsc())
-	if cmd != nil || m.cancelled {
-		t.Fatalf("esc at the setup menu should return to the mode menu; cancelled = %v", m.cancelled)
-	}
-	if m.step != stepMode || m.modeChosen {
-		t.Fatalf("step = %v, modeChosen = %v", m.step, m.modeChosen)
-	}
-
-	// The path step still backs out to the setup menu, not to the mode menu.
-	m.Update(keyRune('1'))
-	_, cmd = m.Update(keyRune('1'))
-	assertNotQuit(t, cmd)
-	if m.setup.step != setupCopyPath {
-		t.Fatalf("setup step = %v, want copy path", m.setup.step)
-	}
-	m.Update(keyEsc())
-	if m.step != stepSetup || m.setup.step != setupMenu {
-		t.Fatalf("step = %v, setup step = %v; want the setup menu", m.step, m.setup.step)
-	}
-}
-
-func TestLaunchSetupCreationSkipsSetupOnReentry(t *testing.T) {
-	ctx := testContext(t)
-	m := newWizard(WizardFlow{Harnesses: testHarnesses(ctx), Ctx: ctx, Launch: true, Setup: true, Review: applyReview(nil)})
-	m.Update(keyRune('1'))
-	m.Update(keyRune('2'))
-	if _, err := os.Stat(ctx.SourceFile); err != nil {
-		t.Fatalf("blank source file not created: %v", err)
-	}
-	if m.flow.Setup {
-		t.Error("flow.Setup still true after creating the file")
-	}
-	if m.step != stepSelect {
-		t.Fatalf("step = %v, want select", m.step)
-	}
-
-	m.Update(keyEsc())
-	if m.step != stepMode {
-		t.Fatalf("step = %v, want mode", m.step)
-	}
-	m.Update(keyRune('1'))
-	if m.step != stepSelect {
-		t.Fatalf("step = %v, want select directly (setup must be skipped)", m.step)
-	}
-	if strings.Contains(viewText(m), "No shared instructions file found at") {
-		t.Errorf("setup screen was shown again:\n%s", viewText(m))
-	}
-}
-
-func TestLaunchBrokenModesAreRecoverable(t *testing.T) {
-	ctx := testContext(t)
-	want := os.ErrPermission
-	matrix, _ := testMatrix(t)
-
-	t.Run("broken instructions", func(t *testing.T) {
-		m := newWizard(WizardFlow{
-			Ctx:               ctx,
-			Launch:            true,
-			InstructionsError: want,
-			Skills:            matrix,
-			SkillsReview:      skillsReview(nil),
-		})
-		m.Update(keyRune('1'))
-		if m.step != stepError || m.blocked != want || m.err != nil {
-			t.Fatalf("step = %v, blocked = %v, err = %v", m.step, m.blocked, m.err)
-		}
-		m.Update(keyEsc())
-		if m.step != stepMode || m.blocked != nil || m.modeChosen {
-			t.Fatalf("step = %v, blocked = %v, modeChosen = %v", m.step, m.blocked, m.modeChosen)
-		}
-		m.Update(keyRune('2'))
-		if m.step != stepMatrix || m.err != nil {
-			t.Fatalf("step = %v, err = %v; want the healthy skills matrix", m.step, m.err)
-		}
-	})
-
-	t.Run("broken skills", func(t *testing.T) {
-		m := newWizard(WizardFlow{
-			Ctx:         ctx,
-			Launch:      true,
-			Harnesses:   testHarnesses(ctx),
-			SkillsError: want,
-			Review:      applyReview(nil),
-		})
-		m.Update(keyRune('2'))
-		if m.step != stepError || m.blocked != want || m.err != nil {
-			t.Fatalf("step = %v, blocked = %v, err = %v", m.step, m.blocked, m.err)
-		}
-		m.Update(keyEsc())
-		m.Update(keyRune('1'))
-		if m.step != stepSelect || m.err != nil {
-			t.Fatalf("step = %v, err = %v; want the healthy picker", m.step, m.err)
-		}
-	})
-}
-
-func TestLaunchCtrlCCancelsEveryStep(t *testing.T) {
-	ctx := testContext(t)
-	matrix, _ := testMatrix(t)
-	want := os.ErrPermission
-
-	cases := []struct {
-		name  string
-		model *wizard
-		keys  []tea.KeyPressMsg
-	}{
-		{name: "mode", model: newWizard(WizardFlow{Ctx: ctx, Launch: true})},
-		{name: "setup menu", model: newWizard(WizardFlow{Ctx: ctx, Launch: true, Setup: true}), keys: []tea.KeyPressMsg{keyRune('1')}},
-		{name: "setup path", model: newWizard(WizardFlow{Ctx: ctx, Launch: true, Setup: true}), keys: []tea.KeyPressMsg{keyRune('1'), keyRune('1')}},
-		{name: "select", model: newLaunchSelectWizard(t, ctx, nil), keys: []tea.KeyPressMsg{keyRune('1')}},
-		{name: "matrix", model: newWizard(WizardFlow{Ctx: ctx, Launch: true, Skills: matrix, SkillsReview: skillsReview(nil)}), keys: []tea.KeyPressMsg{keyRune('2')}},
-		{name: "review", model: newLaunchSelectWizard(t, ctx, nil), keys: []tea.KeyPressMsg{keyRune('1'), keySpace(), keyEnter()}},
-		{name: "error", model: newWizard(WizardFlow{Ctx: ctx, Launch: true, SkillsError: want}), keys: []tea.KeyPressMsg{keyRune('2')}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, key := range tc.keys {
-				_, cmd := tc.model.Update(key)
-				assertNotQuit(t, cmd)
-			}
-			_, cmd := tc.model.Update(keyCtrlC())
-			assertQuits(t, cmd)
-			if result := tc.model.result(); !result.Cancelled || result.Applied || result.NoChanges {
-				t.Fatalf("result = %+v, want cancelled only", result)
-			}
-		})
-	}
-}
-
-func TestModeMenuCancelRowLeavesModeUnchosen(t *testing.T) {
-	ctx := testContext(t)
-	m := newWizard(WizardFlow{Ctx: ctx, Launch: true})
-	m.Update(keyUp()) // wraps to the Cancel row
-	_, cmd := m.Update(keyEnter())
-	assertQuits(t, cmd)
-	result := m.result()
-	if !result.Cancelled || result.ModeChosen {
-		t.Fatalf("result = %+v, want cancelled before a mode choice", result)
-	}
-}
-
 func TestEmptySelectIsRecoverable(t *testing.T) {
 	ctx := testContext(t)
-	m := newWizard(WizardFlow{Ctx: ctx, Launch: true})
-	m.Update(keyRune('1'))
+	m := newWizard(WizardFlow{Ctx: ctx})
 	if m.step != stepSelect {
 		t.Fatalf("step = %v, want an empty select screen", m.step)
 	}
@@ -789,17 +418,15 @@ func TestEmptySelectIsRecoverable(t *testing.T) {
 			t.Fatalf("%v quit an empty select screen", key)
 		}
 	}
-	if _, cmd := m.Update(keyEsc()); cmd != nil {
-		t.Fatal("esc should return to the mode menu, not quit")
-	}
-	if m.step != stepMode {
-		t.Fatalf("step = %v, want mode", m.step)
+	_, cmd := m.Update(keyEsc())
+	assertQuits(t, cmd)
+	if result := m.result(); !result.Cancelled {
+		t.Fatalf("result = %+v, want cancelled", result)
 	}
 
 	// Enter reports no changes instead of panicking or printing an empty table.
-	fresh := newWizard(WizardFlow{Ctx: ctx, Launch: true})
-	fresh.Update(keyRune('1'))
-	_, cmd := fresh.Update(keyEnter())
+	fresh := newWizard(WizardFlow{Ctx: ctx})
+	_, cmd = fresh.Update(keyEnter())
 	assertQuits(t, cmd)
 	if result := fresh.result(); !result.NoChanges || result.Cancelled {
 		t.Fatalf("result = %+v, want no changes", result)
@@ -821,8 +448,7 @@ func TestEmptyMatrixVariantsAreRecoverable(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			m := newWizard(WizardFlow{Ctx: ctx, Launch: true, Skills: tc.matrix})
-			m.Update(keyRune('2'))
+			m := newWizard(WizardFlow{Ctx: ctx, Mode: ModeSkills, Skills: tc.matrix})
 			if m.step != stepMatrix {
 				t.Fatalf("step = %v, want the matrix", m.step)
 			}
@@ -842,69 +468,19 @@ func TestEmptyMatrixVariantsAreRecoverable(t *testing.T) {
 					t.Fatalf("%v quit an empty matrix", key)
 				}
 			}
-			if _, cmd := m.Update(keyEsc()); cmd != nil {
-				t.Fatal("esc should return to the mode menu, not quit")
-			}
-			if m.step != stepMode {
-				t.Fatalf("step = %v, want mode", m.step)
-			}
+			_, cmd := m.Update(keyEsc())
+			assertQuits(t, cmd)
 
 			// Enter on the empty matrix reports no changes rather than
 			// panicking or starting a zero-length plan.
-			fresh := newWizard(WizardFlow{Ctx: ctx, Launch: true, Skills: tc.matrix})
-			fresh.Update(keyRune('2'))
-			_, cmd := fresh.Update(keyEnter())
+			fresh := newWizard(WizardFlow{Ctx: ctx, Mode: ModeSkills, Skills: tc.matrix})
+			_, cmd = fresh.Update(keyEnter())
 			assertQuits(t, cmd)
 			if result := fresh.result(); !result.NoChanges || result.Cancelled {
 				t.Fatalf("result = %+v, want no changes", result)
 			}
 		})
 	}
-}
-
-func TestLaunchHelpSaysBack(t *testing.T) {
-	ctx := testContext(t)
-	matrix, _ := testMatrix(t)
-
-	cases := []struct {
-		name  string
-		model *wizard
-		keys  []tea.KeyPressMsg
-	}{
-		{name: "select", model: newLaunchSelectWizard(t, ctx, nil), keys: []tea.KeyPressMsg{keyRune('1')}},
-		{name: "matrix", model: newWizard(WizardFlow{Ctx: ctx, Launch: true, Skills: matrix, SkillsReview: skillsReview(nil)}), keys: []tea.KeyPressMsg{keyRune('2')}},
-		{name: "setup menu", model: newWizard(WizardFlow{Ctx: ctx, Launch: true, Setup: true}), keys: []tea.KeyPressMsg{keyRune('1')}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, key := range tc.keys {
-				tc.model.Update(key)
-			}
-			view := viewText(tc.model)
-			if !strings.Contains(view, "esc back") || !strings.Contains(view, "ctrl+c cancel") {
-				t.Errorf("launch %s help = %q, want esc back and ctrl+c cancel", tc.name, view)
-			}
-		})
-	}
-
-	t.Run("standalone select", func(t *testing.T) {
-		m := newSelectWizard(t, ctx)
-		if view := viewText(m); !strings.Contains(view, "esc cancel") || strings.Contains(view, "esc back") {
-			t.Errorf("standalone select help = %q, want esc cancel", view)
-		}
-	})
-	t.Run("standalone matrix", func(t *testing.T) {
-		m := newMatrixWizard(t, matrix, ctx)
-		if view := viewText(m); !strings.Contains(view, "esc cancel") || strings.Contains(view, "esc back") {
-			t.Errorf("standalone matrix help = %q, want esc cancel", view)
-		}
-	})
-	t.Run("standalone setup menu", func(t *testing.T) {
-		m := newWizard(WizardFlow{Ctx: ctx, Setup: true})
-		if view := viewText(m); !strings.Contains(view, "esc cancel") || strings.Contains(view, "esc back") {
-			t.Errorf("standalone setup help = %q, want esc cancel", view)
-		}
-	})
 }
 
 func TestConfirmModel(t *testing.T) {
