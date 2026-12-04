@@ -8,7 +8,20 @@ import (
 	"github.com/johnnymayodev/agents/agent-links/internal/skill"
 )
 
-// MatrixCell is one skill/harness cell in the skills picker.
+// InstructionsRow is the matrix row key of the global instructions. It is
+// empty, which no skill name can be.
+const InstructionsRow = ""
+
+// rowLabel is the name a matrix row is shown with.
+func rowLabel(row string) string {
+	if row == InstructionsRow {
+		return harness.SourceFileName
+	}
+	return row
+}
+
+// MatrixCell is one item/harness cell in the matrix. Skill is the row key:
+// a skill name, or InstructionsRow.
 type MatrixCell struct {
 	Skill       string
 	HarnessID   string
@@ -23,7 +36,8 @@ type MatrixCell struct {
 // Key is the cell's stable identity.
 func (c MatrixCell) Key() string { return skill.CellKey(c.Skill, c.HarnessID) }
 
-// SkillsMatrix is the prepared data behind the skills picker.
+// SkillsMatrix is the prepared data behind the matrix. Skills holds the row
+// keys in display order.
 type SkillsMatrix struct {
 	Skills    []string
 	Harnesses []harness.Harness
@@ -72,13 +86,13 @@ func compactHarnessName(name string) string {
 	return first
 }
 
-// renderSkillsMatrix draws the matrix step: a compact header per harness, one
-// row per skill, markers for selection and conflicts, and a details line for
+// renderSkillsMatrix draws the matrix: a compact header per harness, one
+// row per item, markers for selection and conflicts, and a details line for
 // the focused cell. Rows and columns scroll so every cell stays reachable.
 func (m *wizard) renderSkillsMatrix(t theme, inner int) string {
-	matrix := m.flow.Skills
+	matrix := m.flow.Matrix
 	if matrix == nil || len(matrix.Skills) == 0 {
-		return t.faint.Render("(no shared skills found)")
+		return t.faint.Render("(nothing installed)")
 	}
 
 	const (
@@ -138,7 +152,7 @@ func (m *wizard) renderSkillsMatrix(t theme, inner int) string {
 		top = 0
 	}
 
-	header := strings.Repeat(" ", lead) + padRight("Skill", skillWidth)
+	header := strings.Repeat(" ", lead) + padRight("Item", skillWidth)
 	for col := left; col < left+visibleCols; col++ {
 		name := padRight(compactHarnessName(matrix.Harnesses[col].Name), colWidth-1)
 		if col == m.matrixCol {
@@ -155,7 +169,7 @@ func (m *wizard) renderSkillsMatrix(t theme, inner int) string {
 		if row == m.matrixRow {
 			cursor = "❯"
 		}
-		line := cursor + "  " + padRight(truncateCell(skill, skillWidth), skillWidth)
+		line := cursor + "  " + padRight(truncateCell(rowLabel(skill), skillWidth), skillWidth)
 		for col := left; col < left+visibleCols; col++ {
 			cell, ok := matrix.Cell(skill, matrix.Harnesses[col].ID)
 			if !ok {
@@ -190,7 +204,7 @@ func (m *wizard) matrixVisibleRows() int {
 	if h <= 0 {
 		h = 24
 	}
-	visible := h - fixedLines
+	visible := h - fixedLines - m.extraLines
 	if visible < 1 {
 		visible = 1
 	}
@@ -199,7 +213,7 @@ func (m *wizard) matrixVisibleRows() int {
 
 // matrixDetails describes the focused cell for the details line.
 func (m *wizard) matrixDetails() string {
-	matrix := m.flow.Skills
+	matrix := m.flow.Matrix
 	if matrix == nil || len(matrix.Skills) == 0 || len(matrix.Harnesses) == 0 {
 		return ""
 	}
@@ -213,6 +227,9 @@ func (m *wizard) matrixDetails() string {
 	cell, ok := matrix.Cell(skill, h.ID)
 	if !ok {
 		return ""
+	}
+	if cell.Target == "" {
+		return fmt.Sprintf("%s %s · %s", rowLabel(skill), h.Name, cell.Unavailable)
 	}
 	target := harness.DisplayPath(cell.Target, m.flow.Ctx.Home)
 	var state string
@@ -235,12 +252,12 @@ func (m *wizard) matrixDetails() string {
 	default:
 		state = "not linked"
 	}
-	return fmt.Sprintf("%s %s → %s · %s", skill, h.Name, target, state)
+	return fmt.Sprintf("%s %s → %s · %s", rowLabel(skill), h.Name, target, state)
 }
 
 // matrixStatus summarizes desired selections and pending changes.
 func (m *wizard) matrixStatus() string {
-	matrix := m.flow.Skills
+	matrix := m.flow.Matrix
 	if matrix == nil {
 		return ""
 	}
@@ -332,7 +349,7 @@ func RenderSkillsTable(matrix SkillsMatrix, ctx harness.Context, selected map[st
 		extra = append(extra, "", "Notes:")
 		extra = append(extra, notes...)
 	}
-	return renderBorderedTable("Shared skills: "+ctx.SourceSkillsDir, headers, rows, extra), nil
+	return renderBorderedTable("Skills in "+harness.DisplayPath(ctx.Store, ctx.Home), headers, rows, extra), nil
 }
 
 func minWidth(a, b int) int {

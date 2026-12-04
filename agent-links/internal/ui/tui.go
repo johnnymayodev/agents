@@ -8,9 +8,7 @@ import (
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 )
@@ -58,8 +56,6 @@ var (
 	keyAll       = key.NewBinding(key.WithKeys("a", "A"), key.WithHelp("a", "select all"))
 	keyNone      = key.NewBinding(key.WithKeys("n", "N"), key.WithHelp("n", "select none"))
 	keyReview    = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "review"))
-	keyChoose    = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "choose"))
-	keyContinue  = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "continue"))
 	keyApply     = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "apply"))
 	keyBack      = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back"))
 	keyCancel    = key.NewBinding(key.WithKeys("esc", "ctrl+c"), key.WithHelp("esc", "cancel"))
@@ -68,30 +64,6 @@ var (
 	keyPageUp    = key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup/pgdown", "scroll"))
 	keyPageDown  = key.NewBinding(key.WithKeys("pgdown"))
 )
-
-// selectKeys is the select step's help layout. back marks the launch wizard,
-// where esc returns to the mode menu instead of cancelling.
-type selectKeys struct{ back bool }
-
-func (k selectKeys) ShortHelp() []key.Binding {
-	if k.back {
-		return []key.Binding{keyMove, keyToggle, keyReview, keyBack, keyQuit, keyHelp}
-	}
-	return []key.Binding{keyMove, keyToggle, keyReview, keyCancel, keyHelp}
-}
-
-func (k selectKeys) FullHelp() [][]key.Binding {
-	if k.back {
-		return [][]key.Binding{
-			{keyMove, keyToggle, keyAll, keyNone},
-			{keyReview, keyBack, keyQuit, keyHelp},
-		}
-	}
-	return [][]key.Binding{
-		{keyMove, keyToggle, keyAll, keyNone},
-		{keyReview, keyCancel, keyHelp},
-	}
-}
 
 // reviewKeys is the review step's help layout: one keypress applies.
 type reviewKeys struct{}
@@ -104,97 +76,6 @@ func (reviewKeys) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{keyApply},
 		{keyPageUp, keyBack, keyQuit, keyHelp},
-	}
-}
-
-// matrixKeys is the skills matrix's help layout. back marks the launch
-// wizard, where esc returns to the mode menu instead of cancelling.
-type matrixKeys struct{ back bool }
-
-func (k matrixKeys) ShortHelp() []key.Binding {
-	if k.back {
-		return []key.Binding{keyMove, keyToggle, keyReview, keyBack, keyQuit, keyHelp}
-	}
-	return []key.Binding{keyMove, keyToggle, keyReview, keyCancel, keyHelp}
-}
-
-func (k matrixKeys) FullHelp() [][]key.Binding {
-	if k.back {
-		return [][]key.Binding{
-			{keyMove, keyMoveCells},
-			{keyToggle, keyAll, keyNone},
-			{keyReview, keyBack, keyQuit, keyHelp},
-		}
-	}
-	return [][]key.Binding{
-		{keyMove, keyMoveCells},
-		{keyToggle, keyAll, keyNone},
-		{keyReview, keyCancel, keyHelp},
-	}
-}
-
-// modeKeys is the launch mode menu's help layout.
-type modeKeys struct{}
-
-func (modeKeys) ShortHelp() []key.Binding {
-	return []key.Binding{keyMove, keyChoose, keyCancel}
-}
-
-func (modeKeys) FullHelp() [][]key.Binding {
-	return [][]key.Binding{
-		{keyMove},
-		{keyChoose, keyCancel},
-	}
-}
-
-// setupMenuKeys is the setup menu's help layout. back marks the launch
-// wizard, where esc returns to the mode menu instead of cancelling.
-type setupMenuKeys struct{ back bool }
-
-func (k setupMenuKeys) ShortHelp() []key.Binding {
-	if k.back {
-		return []key.Binding{keyMove, keyChoose, keyBack, keyQuit}
-	}
-	return []key.Binding{keyMove, keyChoose, keyCancel}
-}
-
-func (k setupMenuKeys) FullHelp() [][]key.Binding {
-	if k.back {
-		return [][]key.Binding{
-			{keyMove},
-			{keyChoose, keyBack, keyQuit},
-		}
-	}
-	return [][]key.Binding{
-		{keyMove},
-		{keyChoose, keyCancel},
-	}
-}
-
-// setupPathKeys is the copy-path step's help layout.
-type setupPathKeys struct{}
-
-func (setupPathKeys) ShortHelp() []key.Binding {
-	return []key.Binding{keyContinue, keyBack, keyQuit}
-}
-
-func (setupPathKeys) FullHelp() [][]key.Binding {
-	return [][]key.Binding{
-		{keyContinue},
-		{keyBack, keyQuit},
-	}
-}
-
-// errorKeys is the recoverable preparation-error screen's help layout.
-type errorKeys struct{}
-
-func (errorKeys) ShortHelp() []key.Binding {
-	return []key.Binding{keyBack, keyQuit, keyHelp}
-}
-
-func (errorKeys) FullHelp() [][]key.Binding {
-	return [][]key.Binding{
-		{keyBack, keyQuit, keyHelp},
 	}
 }
 
@@ -213,121 +94,59 @@ func (confirmKeys) FullHelp() [][]key.Binding {
 	}
 }
 
-// Review is a planned change the wizard shows on its review step. The caller
-// builds Text from the same plan its Apply closure executes, so exactly what
-// was shown is applied after the program exits.
+// Review is a planned change shown on a review step. The caller builds Text
+// from the same plan its Apply closure executes, so exactly what was shown is
+// applied. Apply writes its progress to stdout and stderr.
 type Review struct {
-	Text    string
-	Summary string
-	Apply   func() error
+	Text  string
+	Apply func(stdout, stderr io.Writer) error
 }
 
-// Mode selects which kind of global configuration the wizard manages.
-type Mode int
-
-const (
-	// ModeInstructions manages the shared AGENTS.global.md file.
-	ModeInstructions Mode = iota
-	// ModeSkills manages the shared skills directory.
-	ModeSkills
-)
-
-// WizardFlow configures one run of the interactive wizard.
+// WizardFlow configures the Harnesses tab: one matrix with an instructions
+// row and a row per installed skill, and a column per harness.
 type WizardFlow struct {
-	Harnesses []harness.Harness
-	Ctx       harness.Context
-	Initial   map[string]bool
+	Ctx harness.Context
 
-	// Setup starts the wizard on the first-run setup step, for a missing
-	// shared instructions file.
-	Setup bool
+	// InstructionsMissing adds a hint to download AGENTS.global.md in the
+	// Catalog tab; the matrix then has no instructions row.
+	InstructionsMissing bool
 
-	// Review turns a selection into a review. ok is false when the
+	// Error replaces the matrix when the tab cannot be prepared.
+	Error error
+
+	// Matrix is the prepared matrix. It is nil or empty when nothing is
+	// installed.
+	Matrix *SkillsMatrix
+
+	// Review turns a matrix selection into a review. ok is false when the
 	// selection leads to no changes at all.
 	Review func(selection map[string]bool) (review Review, ok bool, err error)
-
-	// Launch starts on a mode menu instead of a specific flow.
-	Launch bool
-
-	// InstructionsError and SkillsError defer a preparation failure to the
-	// mode choice, so a broken source for one mode never blocks the other.
-	InstructionsError error
-	SkillsError       error
-
-	// Mode selects instructions or skills when Launch is false.
-	Mode Mode
-
-	// Skills is the prepared matrix for skills mode. It may be nil when
-	// only the instructions side is reachable.
-	Skills *SkillsMatrix
-
-	// SkillsReview turns a matrix selection into a review.
-	SkillsReview func(selection map[string]bool) (review Review, ok bool, err error)
 }
 
-// WizardResult reports how the wizard ended. The caller prints the outcome
-// after the program has left the alternate screen.
-type WizardResult struct {
-	Notices    []string // e.g. "Created ..." lines from the setup step; display only
-	Created    bool     // setup created the shared instructions file
-	Mode       Mode
-	ModeChosen bool
-	Cancelled  bool
-	NoChanges  bool
-	Applied    bool
-	Review     Review
-}
-
-// RunWizard runs setup (when needed), selection, and review as one
-// full-screen program. input, when non-nil, becomes Bubble Tea's input
-// reader; the caller owns and closes it.
-func RunWizard(flow WizardFlow, input io.Reader) (WizardResult, error) {
-	m := newWizard(flow)
-	if err := runProgram(m, input); err != nil {
-		return WizardResult{}, err
-	}
-	if m.err != nil {
-		return WizardResult{}, m.err
-	}
-	result := m.result()
-	if !result.Applied && !result.Cancelled && !result.NoChanges {
-		// The program ended without finishing a step (a SIGTERM the
-		// terminal restore handled): the caller should report it as a
-		// cancellation, like any other interrupted picker.
-		result.Cancelled = true
-	}
-	return result, nil
-}
-
-// wizardStep identifies the wizard's current screen.
+// wizardStep identifies the Harnesses tab's current screen.
 type wizardStep int
 
 const (
-	stepMode wizardStep = iota
-	stepSetup
-	stepSelect
+	stepMatrix wizardStep = iota
 	stepReview
-	stepMatrix
 	stepError
 )
 
-// wizard is the single program behind the picker flow: the launch mode menu,
-// the setup step (when the shared instructions file is missing), the harness
-// table, the skills matrix, and the plan review.
+// wizard drives the Harnesses tab: the matrix, a preparation error, and the
+// plan review. The tabs model hosts it and turns its outcome flags into tab
+// behavior.
 type wizard struct {
-	flow  WizardFlow
-	step  wizardStep
-	setup setupState
-	help  help.Model
-	dark  bool
+	flow WizardFlow
+	step wizardStep
+	help help.Model
+	dark bool
 
 	width  int
 	height int
 
-	cursor   int
-	selected map[string]bool
-
-	modeMenu int
+	// extraLines is how many lines a host (the tab bar) adds around the
+	// card, so the matrix still fits the terminal.
+	extraLines int
 
 	matrixRow      int
 	matrixCol      int
@@ -344,72 +163,69 @@ type wizard struct {
 	reviewLinesDark  bool
 	reviewLinesValid bool
 
-	notices    []string
-	created    bool
-	mode       Mode
-	modeChosen bool
-	applied    bool
-	cancelled  bool
-	noChanges  bool
-	blocked    error
-	err        error
+	applied   bool
+	cancelled bool
+	noChanges bool
+	err       error
 }
 
 func newWizard(flow WizardFlow) *wizard {
-	selected := make(map[string]bool, len(flow.Initial))
-	for id, on := range flow.Initial {
-		if on {
-			selected[id] = true
-		}
-	}
-	matrixSelected := make(map[string]bool)
-	if flow.Skills != nil {
-		for key, on := range flow.Skills.Initial {
-			if on {
-				matrixSelected[key] = true
-			}
-		}
-	}
 	m := &wizard{
-		flow:           flow,
-		setup:          newSetupState(flow.Ctx),
-		help:           help.New(),
-		dark:           true,
-		width:          80,
-		height:         24,
-		selected:       selected,
-		matrixSelected: matrixSelected,
-		mode:           flow.Mode,
-		modeChosen:     !flow.Launch,
+		flow:   flow,
+		help:   help.New(),
+		dark:   true,
+		width:  80,
+		height: 24,
 	}
-	switch {
-	case flow.Launch:
-		m.step = stepMode
-	case flow.Mode == ModeSkills:
-		m.step = stepMatrix
-	case flow.Setup:
-		m.step = stepSetup
-	default:
-		m.step = stepSelect
-	}
+	m.resetSelections()
+	m.showMatrix()
 	applyHelpStyles(&m.help, m.dark)
 	return m
 }
 
-func (m *wizard) Init() tea.Cmd { return tea.RequestBackgroundColor }
-
-// Selection returns a copy of the current instructions selection.
-func (m *wizard) Selection() map[string]bool {
-	selection := make(map[string]bool, len(m.selected))
-	for id, on := range m.selected {
-		if on {
-			selection[id] = true
+// resetSelections drops every pending change: the selection goes back to
+// the current links.
+func (m *wizard) resetSelections() {
+	m.matrixSelected = make(map[string]bool)
+	if m.flow.Matrix != nil {
+		for key, on := range m.flow.Matrix.Initial {
+			if on {
+				m.matrixSelected[key] = true
+			}
 		}
 	}
-	return selection
 }
 
-// MatrixSelection returns a copy of the current skills selection.
+// showMatrix shows the matrix, or the preparation error.
+func (m *wizard) showMatrix() {
+	m.step = stepMatrix
+	if m.flow.Error != nil {
+		m.step = stepError
+	}
+}
+
+// pending reports whether the selection differs from the current links.
+func (m *wizard) pending() bool {
+	if m.flow.Matrix == nil {
+		return false
+	}
+	return !sameSelection(m.matrixSelected, m.flow.Matrix.Initial)
+}
+
+func sameSelection(selected, initial map[string]bool) bool {
+	count := 0
+	for key, on := range initial {
+		if on {
+			count++
+			if !selected[key] {
+				return false
+			}
+		}
+	}
+	return count == len(selected)
+}
+
+// MatrixSelection returns a copy of the current selection.
 func (m *wizard) MatrixSelection() map[string]bool {
 	selection := make(map[string]bool, len(m.matrixSelected))
 	for key, on := range m.matrixSelected {
@@ -420,257 +236,58 @@ func (m *wizard) MatrixSelection() map[string]bool {
 	return selection
 }
 
-func (m *wizard) result() WizardResult {
-	return WizardResult{
-		Notices:    m.notices,
-		Created:    m.created,
-		Mode:       m.mode,
-		ModeChosen: m.modeChosen,
-		Cancelled:  m.cancelled,
-		NoChanges:  m.noChanges,
-		Applied:    m.applied,
-		Review:     m.review,
+func (m *wizard) setDark(dark bool) {
+	m.dark = dark
+	applyHelpStyles(&m.help, dark)
+}
+
+func (m *wizard) setSize(width, height int) {
+	if width > 0 {
+		m.width = width
+	}
+	if height > 0 {
+		m.height = height
 	}
 }
 
-func (m *wizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.BackgroundColorMsg:
-		m.dark = msg.IsDark()
-		m.setup.setDark(m.dark)
-		applyHelpStyles(&m.help, m.dark)
-		return m, nil
-	case tea.WindowSizeMsg:
-		if msg.Width > 0 {
-			m.width = msg.Width
-		}
-		if msg.Height > 0 {
-			m.height = msg.Height
-		}
-		return m, nil
-	case tea.KeyPressMsg:
-		return m.handleKey(msg)
-	}
-	if m.step == stepSetup && m.setup.step == setupCopyPath {
-		var cmd tea.Cmd
-		m.setup.input, cmd = m.setup.input.Update(msg)
-		return m, cmd
-	}
-	return m, nil
-}
-
-func (m *wizard) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+func (m *wizard) handleKey(msg tea.KeyPressMsg) {
 	switch m.step {
-	case stepMode:
-		return m.updateMode(msg)
-	case stepSetup:
-		return m.updateSetup(msg)
-	case stepSelect:
-		return m.updateSelect(msg)
 	case stepMatrix:
-		return m.updateMatrix(msg)
+		m.updateMatrix(msg)
 	case stepError:
-		return m.updateError(msg)
+		m.updateError(msg)
 	default:
-		return m.updateReview(msg)
+		m.updateReview(msg)
 	}
 }
 
-// backToMode returns to the launch mode menu without ending the run. It
-// clears the transient outcome flags; selections and notices survive so the
-// user can switch modes and come back without losing work.
-func (m *wizard) backToMode() {
-	m.step = stepMode
-	m.modeChosen = false
-	m.blocked = nil
-	m.noChanges = false
-	m.cancelled = false
-}
-
-// backOrCancel handles esc on a recoverable screen: the launch wizard returns
-// to the mode menu, while a standalone flow (no previous screen) cancels.
-func (m *wizard) backOrCancel() (tea.Model, tea.Cmd) {
-	if m.flow.Launch {
-		m.backToMode()
-		return m, nil
-	}
+// cancel asks the host to quit without changes.
+func (m *wizard) cancel() {
 	m.cancelled = true
-	return m, tea.Quit
 }
 
-// Hints shown on the recoverable empty screens (and the error screen).
+// Hints shown on the recoverable screens.
 const (
-	noHarnessHint = "No supported harnesses were detected. Use --all to show every supported target."
-	noSkillsHint  = "Add <skill-name>/SKILL.md (plus any supporting files), then rerun agent-links."
+	noHarnessHint        = "No supported harnesses were detected. Use --all to show every supported target."
+	instructionsMissHint = "AGENTS.global.md is not in the store. Download it in the Catalog tab."
+	nothingInstalledHint = "Nothing installed in %s. Download items in the Catalog tab."
 )
 
-// modeMenuItems are the launch choices; the indexes matter, the 1/2/q
-// accelerators map onto them.
-var modeMenuItems = []string{
-	"Manage global instructions (AGENTS.global.md)",
-	"Manage global skills (SKILL.md)",
-	"Cancel",
-}
-
-func (m *wizard) updateMode(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch {
-	case key.Matches(msg, keyUpward):
-		m.modeMenu = (m.modeMenu + len(modeMenuItems) - 1) % len(modeMenuItems)
-		return m, nil
-	case key.Matches(msg, keyDownward):
-		m.modeMenu = (m.modeMenu + 1) % len(modeMenuItems)
-		return m, nil
-	case key.Matches(msg, keyChoose):
-		return m.chooseMode()
-	}
-	switch msg.String() {
-	case "1":
-		m.modeMenu = 0
-		return m.chooseMode()
-	case "2":
-		m.modeMenu = 1
-		return m.chooseMode()
-	case "q", "esc", "ctrl+c":
-		m.cancelled = true
-		return m, tea.Quit
-	}
-	return m, nil
-}
-
-func (m *wizard) chooseMode() (tea.Model, tea.Cmd) {
-	switch m.modeMenu {
-	case 0:
-		m.mode = ModeInstructions
-		m.modeChosen = true
-		if m.flow.InstructionsError != nil {
-			m.blocked = m.flow.InstructionsError
-			m.step = stepError
-			return m, nil
-		}
-		if m.flow.Setup {
-			m.step = stepSetup
-		} else {
-			// Zero harnesses is still a usable screen: the table shows
-			// (none detected) with a hint, and esc returns to the mode menu.
-			m.step = stepSelect
-		}
-	case 1:
-		m.mode = ModeSkills
-		m.modeChosen = true
-		if m.flow.SkillsError != nil {
-			m.blocked = m.flow.SkillsError
-			m.step = stepError
-			return m, nil
-		}
-		// A nil or empty matrix is still a usable screen with a hint.
-		m.step = stepMatrix
-	default:
-		m.cancelled = true
-		return m, tea.Quit
-	}
-	return m, nil
-}
-
-// updateSetup drives the shared setup flow; a created file moves the wizard
-// on to the selection step, with the outcome line queued for after the
-// program exits.
-func (m *wizard) updateSetup(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	event, cmd, err := m.setup.handleKey(msg)
-	switch event {
-	case setupCreatedBlank:
-		m.created = true
-		m.notices = append(m.notices, fmt.Sprintf("Created blank instructions file: %s", m.setup.ctx.SourceFile))
-		m.flow.Setup = false
-		m.step = stepSelect
-	case setupCreatedFrom:
-		m.created = true
-		m.notices = append(m.notices, fmt.Sprintf("Created %s from %s", m.setup.ctx.SourceFile, m.setup.copied))
-		m.flow.Setup = false
-		m.step = stepSelect
-	case setupBack:
-		if m.flow.Launch {
-			m.backToMode()
-		} else {
-			m.cancelled = true
-			return m, tea.Quit
-		}
-	case setupCancelled:
-		m.cancelled = true
-		return m, tea.Quit
-	case setupFailed:
-		m.err = err
-		return m, tea.Quit
-	}
-	return m, cmd
-}
-
-func (m *wizard) updateSelect(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if len(m.flow.Harnesses) == 0 {
-		// Nothing to move over or toggle. Keep the screen recoverable:
-		// esc goes back (launch) or cancels, enter reports no changes, and
-		// the help still toggles.
-		switch {
-		case key.Matches(msg, keyReview):
-			return m.reviewSelection()
-		case key.Matches(msg, keyQuit):
-			m.cancelled = true
-			return m, tea.Quit
-		case key.Matches(msg, keyBack):
-			return m.backOrCancel()
-		case key.Matches(msg, keyHelp):
-			m.help.ShowAll = !m.help.ShowAll
-		}
-		return m, nil
-	}
-	switch {
-	case key.Matches(msg, keyUpward):
-		m.cursor = (m.cursor + len(m.flow.Harnesses) - 1) % len(m.flow.Harnesses)
-	case key.Matches(msg, keyDownward):
-		m.cursor = (m.cursor + 1) % len(m.flow.Harnesses)
-	case key.Matches(msg, keyToggle):
-		id := m.flow.Harnesses[m.cursor].ID
-		if m.selected[id] {
-			delete(m.selected, id)
-		} else {
-			m.selected[id] = true
-		}
-	case key.Matches(msg, keyAll):
-		for _, h := range m.flow.Harnesses {
-			m.selected[h.ID] = true
-		}
-	case key.Matches(msg, keyNone):
-		m.selected = make(map[string]bool)
-	case key.Matches(msg, keyReview):
-		return m.reviewSelection()
-	case key.Matches(msg, keyQuit):
-		m.cancelled = true
-		return m, tea.Quit
-	case key.Matches(msg, keyBack):
-		return m.backOrCancel()
-	case key.Matches(msg, keyHelp):
-		m.help.ShowAll = !m.help.ShowAll
-	}
-	return m, nil
-}
-
-// updateMatrix drives the independent skill-by-harness matrix.
-func (m *wizard) updateMatrix(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	matrix := m.flow.Skills
+// updateMatrix drives the item-by-harness matrix.
+func (m *wizard) updateMatrix(msg tea.KeyPressMsg) {
+	matrix := m.flow.Matrix
 	if matrix == nil || len(matrix.Skills) == 0 || len(matrix.Harnesses) == 0 {
 		// Nothing to move over or toggle. Keep the screen recoverable and
 		// never compute a cursor modulo zero.
 		switch {
 		case key.Matches(msg, keyReview):
-			return m.reviewMatrix()
-		case key.Matches(msg, keyQuit):
-			m.cancelled = true
-			return m, tea.Quit
-		case key.Matches(msg, keyBack):
-			return m.backOrCancel()
+			m.reviewMatrix()
+		case key.Matches(msg, keyQuit), key.Matches(msg, keyBack):
+			m.cancel()
 		case key.Matches(msg, keyHelp):
 			m.help.ShowAll = !m.help.ShowAll
 		}
-		return m, nil
+		return
 	}
 	if m.matrixRow >= len(matrix.Skills) {
 		m.matrixRow = len(matrix.Skills) - 1
@@ -699,20 +316,16 @@ func (m *wizard) updateMatrix(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, keyNone):
 		m.matrixSelected = make(map[string]bool)
 	case key.Matches(msg, keyReview):
-		return m.reviewMatrix()
-	case key.Matches(msg, keyQuit):
-		m.cancelled = true
-		return m, tea.Quit
-	case key.Matches(msg, keyBack):
-		return m.backOrCancel()
+		m.reviewMatrix()
+	case key.Matches(msg, keyQuit), key.Matches(msg, keyBack):
+		m.cancel()
 	case key.Matches(msg, keyHelp):
 		m.help.ShowAll = !m.help.ShowAll
 	}
-	return m, nil
 }
 
 func (m *wizard) toggleMatrixCell() {
-	matrix := m.flow.Skills
+	matrix := m.flow.Matrix
 	if matrix == nil || m.matrixRow < 0 || m.matrixRow >= len(matrix.Skills) ||
 		m.matrixCol < 0 || m.matrixCol >= len(matrix.Harnesses) {
 		return
@@ -728,97 +341,54 @@ func (m *wizard) toggleMatrixCell() {
 	}
 }
 
-// reviewMatrix asks the caller to build the review for the current matrix
-// selection; no changes at all ends the wizard instead.
-func (m *wizard) reviewMatrix() (tea.Model, tea.Cmd) {
-	if m.flow.SkillsReview == nil {
-		m.noChanges = true
-		return m, tea.Quit
-	}
-	review, ok, err := m.flow.SkillsReview(m.MatrixSelection())
-	if err != nil {
-		m.err = err
-		return m, tea.Quit
-	}
-	if !ok {
-		m.noChanges = true
-		return m, tea.Quit
-	}
-	m.review = review
-	m.reviewOffset = 0
-	m.step = stepReview
-	return m, nil
-}
-
-// reviewSelection asks the caller to build the review for the current
-// selection; no changes at all ends the wizard instead.
-func (m *wizard) reviewSelection() (tea.Model, tea.Cmd) {
+// reviewMatrix asks the caller to build the review for the current
+// selection; no changes at all is reported instead.
+func (m *wizard) reviewMatrix() {
 	if m.flow.Review == nil {
 		m.noChanges = true
-		return m, tea.Quit
+		return
 	}
-	review, ok, err := m.flow.Review(m.Selection())
+	m.startReview(m.flow.Review(m.MatrixSelection()))
+}
+
+func (m *wizard) startReview(review Review, ok bool, err error) {
 	if err != nil {
 		m.err = err
-		return m, tea.Quit
+		return
 	}
 	if !ok {
 		m.noChanges = true
-		return m, tea.Quit
+		return
 	}
 	m.review = review
 	m.reviewOffset = 0
 	m.step = stepReview
-	return m, nil
 }
 
-func (m *wizard) updateReview(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+func (m *wizard) updateReview(msg tea.KeyPressMsg) {
 	switch {
 	case key.Matches(msg, keyApply):
 		m.applied = true
-		return m, tea.Quit
 	case key.Matches(msg, keyBack):
-		if m.mode == ModeSkills {
-			m.step = stepMatrix
-		} else {
-			m.step = stepSelect
-		}
+		m.showMatrix()
 	case key.Matches(msg, keyQuit):
-		m.cancelled = true
-		return m, tea.Quit
+		m.cancel()
 	case key.Matches(msg, keyHelp):
 		m.help.ShowAll = !m.help.ShowAll
 	default:
 		lines := len(m.reviewLines())
-		m.reviewOffset = scrollReview(msg, m.reviewOffset, lines, reviewVisibleHeight(m.height, lines))
+		m.reviewOffset = scrollReview(msg, m.reviewOffset, lines, reviewVisibleHeight(m.height-m.extraLines, lines))
 	}
-	return m, nil
 }
 
-// updateError shows a deferred preparation error for one mode while keeping
-// the mode menu reachable, so a broken source never blocks the healthy mode.
-func (m *wizard) updateError(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+// updateError shows the preparation error.
+func (m *wizard) updateError(msg tea.KeyPressMsg) {
 	switch {
-	case key.Matches(msg, keyQuit):
-		m.cancelled = true
-		return m, tea.Quit
-	case key.Matches(msg, keyBack):
-		return m.backOrCancel()
+	case key.Matches(msg, keyQuit), key.Matches(msg, keyBack):
+		m.cancel()
 	case key.Matches(msg, keyHelp):
 		m.help.ShowAll = !m.help.ShowAll
 	}
-	return m, nil
-}
-
-// statusLine reports how many harnesses are selected.
-func (m *wizard) statusLine(t theme) string {
-	selected := 0
-	for _, on := range m.selected {
-		if on {
-			selected++
-		}
-	}
-	return t.faint.Render("Selected") + " " + t.bold.Render(fmt.Sprintf("%d of %d", selected, len(m.flow.Harnesses)))
 }
 
 // reviewVisibleHeight is how many lines of a total-line plan a review shows in
@@ -902,269 +472,40 @@ func (m *wizard) reviewLines() []string {
 // reviewSections renders the scrollable plan body and the apply prompt.
 func (m *wizard) reviewSections(t theme, inner int) []string {
 	lines := m.reviewLines()
-	return reviewWindow(t, lines, m.reviewOffset, reviewVisibleHeight(m.height, len(lines)))
+	return reviewWindow(t, lines, m.reviewOffset, reviewVisibleHeight(m.height-m.extraLines, len(lines)))
 }
 
-func (m *wizard) View() tea.View {
-	pad, inner := cardLayout(m.width)
-	t := newTheme(m.dark)
-	var (
-		subtitle string
-		sections []string
-		helpText string
-	)
+// content renders the current screen's subtitle and sections. The host
+// draws the help line.
+func (m *wizard) content(t theme, inner int) (subtitle string, sections []string) {
 	switch m.step {
-	case stepMode:
-		subtitle = "What do you want to manage?"
-		sections = m.modeSections(t, inner)
-		helpText = t.helpLine(m.help, modeKeys{}, inner)
-	case stepSetup:
-		subtitle = "First run."
-		sections = m.setup.sections(t, inner)
-		if m.setup.step == setupCopyPath {
-			helpText = t.helpLine(m.help, setupPathKeys{}, inner)
-		} else {
-			helpText = t.helpLine(m.help, setupMenuKeys{back: m.flow.Launch}, inner)
-		}
-	case stepSelect:
-		subtitle = "Link your shared instructions into each harness."
-		table, err := renderHarnessTable(t, m.flow.Harnesses, m.flow.Ctx, m.selected, m.cursor, inner)
-		if err != nil {
-			// Keep the picker usable (esc still backs out) if a stat fails.
-			table = t.danger.Render("error: " + err.Error())
-		}
-		sections = []string{table, "", m.statusLine(t)}
-		if len(m.flow.Harnesses) == 0 {
-			sections = append(sections, "", t.faint.Width(inner).Render(noHarnessHint))
-		}
-		helpText = t.helpLine(m.help, selectKeys{back: m.flow.Launch}, inner)
 	case stepMatrix:
-		subtitle = "Link your shared skills into each harness."
-		sections = []string{
+		subtitle = "Link your instructions and skills into each harness."
+		matrix := m.flow.Matrix
+		if matrix == nil || len(matrix.Skills) == 0 {
+			hint := fmt.Sprintf(nothingInstalledHint, harness.DisplayPath(m.flow.Ctx.Store, m.flow.Ctx.Home))
+			return subtitle, []string{t.faint.Width(inner).Render(hint)}
+		}
+		if m.flow.InstructionsMissing {
+			sections = append(sections, t.faint.Width(inner).Render(instructionsMissHint), "")
+		}
+		sections = append(sections,
 			m.renderSkillsMatrix(t, inner),
 			"",
 			t.faint.Render(truncateCell(m.matrixDetails(), inner)),
 			m.matrixStatus(),
-		}
-		if m.flow.Skills == nil || len(m.flow.Skills.Skills) == 0 {
-			sections = append(sections, "", t.faint.Width(inner).Render(noSkillsHint))
-		}
-		if m.flow.Skills == nil || len(m.flow.Skills.Harnesses) == 0 {
+		)
+		if len(matrix.Harnesses) == 0 {
 			sections = append(sections, "", t.faint.Width(inner).Render(noHarnessHint))
 		}
-		helpText = t.helpLine(m.help, matrixKeys{back: m.flow.Launch}, inner)
 	case stepError:
-		subtitle = "Cannot prepare that mode."
-		message := "error: unknown error"
-		if m.blocked != nil {
-			message = "error: " + m.blocked.Error()
-		}
-		sections = []string{
-			t.danger.Width(inner).Render(message),
-			"",
-			t.faint.Width(inner).Render("The other mode is still available."),
-		}
-		helpText = t.helpLine(m.help, errorKeys{}, inner)
+		subtitle = "Cannot prepare this view."
+		sections = []string{t.danger.Width(inner).Render("error: " + m.flow.Error.Error())}
 	default:
 		subtitle = "Review and confirm."
 		sections = m.reviewSections(t, inner)
-		helpText = t.helpLine(m.help, reviewKeys{}, inner)
 	}
-	v := tea.NewView(t.card(pad, inner, subtitle, sections, helpText))
-	v.AltScreen = true
-	return v
-}
-
-// modeSections renders the launch menu.
-func (m *wizard) modeSections(t theme, inner int) []string {
-	lines := []string{
-		lipgloss.NewStyle().Width(inner).Render("Instructions and skills live in one shared agents directory, but each harness gets its own links."),
-		"",
-	}
-	for i, item := range modeMenuItems {
-		if i == m.modeMenu {
-			lines = append(lines, t.bar.Render(padRight("❯ "+item, inner)))
-			continue
-		}
-		lines = append(lines, "  "+item)
-	}
-	return lines
-}
-
-// setupStep identifies the setup flow's current screen.
-type setupStep int
-
-const (
-	setupMenu setupStep = iota
-	setupCopyPath
-)
-
-// setupMenuItems are the first-run choices; the indexes matter, the 1/2/q
-// accelerators map onto them.
-var setupMenuItems = []string{
-	"Copy an existing instructions file",
-	"Create a blank AGENTS.global.md",
-	"Cancel",
-}
-
-// setupEvent reports what one key did to the setup flow.
-type setupEvent int
-
-const (
-	setupPending setupEvent = iota
-	setupCreatedBlank
-	setupCreatedFrom
-	setupBack
-	setupCancelled
-	setupFailed
-)
-
-// setupState is the shared first-run setup flow: the copy / blank / cancel
-// menu and the path prompt with live validation. The wizard embeds it as its
-// first step; SetupModel drives it as a standalone program.
-type setupState struct {
-	ctx    harness.Context
-	step   setupStep
-	menu   int
-	input  textinput.Model
-	dark   bool
-	copied string // the file a successful copy came from
-}
-
-func newSetupState(ctx harness.Context) setupState {
-	input := textinput.New()
-	input.Prompt = "❯ "
-	input.Validate = func(value string) error {
-		if strings.TrimSpace(value) == "" {
-			return nil
-		}
-		return CheckSelectedFile(SelectedFilePath(value, ctx.Home, ctx.Cwd()))
-	}
-	applyInputStyles(&input, true)
-	return setupState{ctx: ctx, input: input, dark: true}
-}
-
-func (s *setupState) setDark(dark bool) {
-	s.dark = dark
-	applyInputStyles(&s.input, dark)
-}
-
-// handleKey advances the setup flow. The returned command belongs to the
-// focused input (its cursor blink); callers run it.
-func (s *setupState) handleKey(msg tea.KeyPressMsg) (setupEvent, tea.Cmd, error) {
-	if s.step == setupCopyPath {
-		switch {
-		case key.Matches(msg, keyContinue):
-			return s.copySelected()
-		case key.Matches(msg, keyBack):
-			s.step = setupMenu
-			s.input.Blur()
-			return setupPending, nil, nil
-		case key.Matches(msg, keyQuit):
-			return setupCancelled, nil, nil
-		}
-		var cmd tea.Cmd
-		s.input, cmd = s.input.Update(msg)
-		return setupPending, cmd, nil
-	}
-
-	switch {
-	case key.Matches(msg, keyUpward):
-		s.menu = (s.menu + len(setupMenuItems) - 1) % len(setupMenuItems)
-		return setupPending, nil, nil
-	case key.Matches(msg, keyDownward):
-		s.menu = (s.menu + 1) % len(setupMenuItems)
-		return setupPending, nil, nil
-	case key.Matches(msg, keyChoose):
-		return s.choose()
-	}
-	switch msg.String() {
-	case "1":
-		s.menu = 0
-		return s.choose()
-	case "2":
-		s.menu = 1
-		return s.choose()
-	case "q", "ctrl+c":
-		return setupCancelled, nil, nil
-	case "esc":
-		return setupBack, nil, nil
-	}
-	return setupPending, nil, nil
-}
-
-func (s *setupState) choose() (setupEvent, tea.Cmd, error) {
-	switch s.menu {
-	case 0:
-		s.step = setupCopyPath
-		s.input.SetValue("")
-		return setupPending, s.input.Focus(), nil
-	case 1:
-		if err := CreateBlankSource(s.ctx.SourceFile); err != nil {
-			return setupFailed, nil, err
-		}
-		return setupCreatedBlank, nil, nil
-	default:
-		return setupCancelled, nil, nil
-	}
-}
-
-// copySelected copies the typed path, re-checking it at submit time so a file
-// that changed while the user typed cannot slip through.
-func (s *setupState) copySelected() (setupEvent, tea.Cmd, error) {
-	value := strings.TrimSpace(s.input.Value())
-	if value == "" {
-		return setupPending, nil, nil
-	}
-	selected := SelectedFilePath(value, s.ctx.Home, s.ctx.Cwd())
-	if err := CheckSelectedFile(selected); err != nil {
-		s.input.Err = err
-		return setupPending, nil, nil
-	}
-	if err := CopySourceFile(s.ctx.SourceFile, selected); err != nil {
-		return setupFailed, nil, err
-	}
-	s.copied = selected
-	return setupCreatedFrom, nil, nil
-}
-
-// sections renders the setup screens' content.
-func (s *setupState) sections(t theme, inner int) []string {
-	if s.step == setupCopyPath {
-		lines := []string{
-			t.bold.Render("Path to the existing instructions file"),
-			s.input.View(),
-		}
-		if validity := s.validityLine(t); validity != "" {
-			lines = append(lines, validity)
-		}
-		return lines
-	}
-
-	lines := []string{
-		lipgloss.NewStyle().Width(inner).Render(fmt.Sprintf("No shared instructions file found at %s.", s.ctx.SourceFile)),
-		"",
-	}
-	for i, item := range setupMenuItems {
-		if i == s.menu {
-			lines = append(lines, t.bar.Render(padRight("❯ "+item, inner)))
-			continue
-		}
-		lines = append(lines, "  "+item)
-	}
-	return lines
-}
-
-// validityLine is the live feedback under the path field: a green check for a
-// readable file, the validation error otherwise.
-func (s *setupState) validityLine(t theme) string {
-	if strings.TrimSpace(s.input.Value()) == "" {
-		return ""
-	}
-	if err := s.input.Err; err != nil {
-		return t.danger.Render(err.Error())
-	}
-	return t.green.Render("✓ file exists")
+	return subtitle, sections
 }
 
 // ConfirmModel is the standalone review program used by link and unlink: it
@@ -1236,84 +577,6 @@ func (m *ConfirmModel) View() tea.View {
 	lines := m.planLines()
 	sections := reviewWindow(t, lines, m.offset, reviewVisibleHeight(m.height, len(lines)))
 	v := tea.NewView(t.card(pad, inner, "Review and confirm.", sections, t.helpLine(m.help, confirmKeys{}, inner)))
-	v.AltScreen = true
-	return v
-}
-
-// SetupModel is the standalone setup program: the first-run menu and path
-// prompt for the runs that will not go on to a picker (link, or a picker with
-// nothing detected). The wizard embeds the same flow.
-type SetupModel struct {
-	setup setupState
-	help  help.Model
-	width int
-
-	// Created reports that the canonical instructions file was created.
-	// From is the copied file; when Created and From is empty the file was
-	// created blank.
-	Created   bool
-	From      string
-	Cancelled bool
-	Err       error
-}
-
-// NewSetupModel starts the setup flow for a missing canonical instructions
-// file.
-func NewSetupModel(ctx harness.Context) *SetupModel {
-	m := &SetupModel{setup: newSetupState(ctx), help: help.New(), width: 80}
-	applyHelpStyles(&m.help, true)
-	return m
-}
-
-func (m *SetupModel) Init() tea.Cmd { return tea.RequestBackgroundColor }
-
-func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.BackgroundColorMsg:
-		m.setup.setDark(msg.IsDark())
-		applyHelpStyles(&m.help, msg.IsDark())
-		return m, nil
-	case tea.WindowSizeMsg:
-		if msg.Width > 0 {
-			m.width = msg.Width
-		}
-		return m, nil
-	case tea.KeyPressMsg:
-		event, cmd, err := m.setup.handleKey(msg)
-		switch event {
-		case setupCreatedBlank:
-			m.Created = true
-			return m, tea.Quit
-		case setupCreatedFrom:
-			m.Created = true
-			m.From = m.setup.copied
-			return m, tea.Quit
-		case setupBack, setupCancelled:
-			// A standalone setup has no previous screen, so esc still cancels.
-			m.Cancelled = true
-			return m, tea.Quit
-		case setupFailed:
-			m.Err = err
-			return m, tea.Quit
-		}
-		return m, cmd
-	}
-	if m.setup.step == setupCopyPath {
-		var cmd tea.Cmd
-		m.setup.input, cmd = m.setup.input.Update(msg)
-		return m, cmd
-	}
-	return m, nil
-}
-
-func (m *SetupModel) View() tea.View {
-	pad, inner := cardLayout(m.width)
-	t := newTheme(m.setup.dark)
-	var keys help.KeyMap = setupMenuKeys{}
-	if m.setup.step == setupCopyPath {
-		keys = setupPathKeys{}
-	}
-	v := tea.NewView(t.card(pad, inner, "First run.", m.setup.sections(t, inner), t.helpLine(m.help, keys, inner)))
 	v.AltScreen = true
 	return v
 }

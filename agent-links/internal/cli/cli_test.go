@@ -11,6 +11,7 @@ import (
 
 	"github.com/johnnymayodev/agents/agent-links/internal/cli"
 	"github.com/johnnymayodev/agents/agent-links/internal/harness"
+	"github.com/johnnymayodev/agents/agent-links/internal/store"
 )
 
 // updateGolden rewrites the golden files with -update.
@@ -57,15 +58,8 @@ var scenarios = []scenario{
 	{name: "link_decline", args: []string{"link"}, fixture: writeSource, stdin: constStdin("no\n")},
 	{name: "link_eof", args: []string{"link"}, fixture: writeSource},
 	{name: "link_yes", args: []string{"link"}, fixture: writeSource, stdin: constStdin("yes\n")},
-	{name: "link_blank", args: []string{"link"}, stdin: constStdin("2\n")},
-	{name: "link_copy", args: []string{"link"}, fixture: writeCopySource, stdin: func(home string) string {
-		return "1\n" + filepath.Join(home, "notes", "AGENTS.md") + "\n"
-	}},
-	{name: "link_copy_invalid", args: []string{"link"}, stdin: func(home string) string {
-		return "1\n" + filepath.Join(home, "missing.md") + "\nq\n"
-	}},
-	{name: "menu_invalid", args: []string{"link"}, stdin: constStdin("x\nq\n")},
-	{name: "cancel_setup", args: []string{"link"}, stdin: constStdin("q\n")},
+	{name: "link_not_installed", args: []string{"link"}, fixture: handMadeSource},
+	{name: "picker_not_installed", fixture: handMadeSource, stdin: constStdin("1\n")},
 	{name: "link_unrelated_symlink", args: []string{"link"}, fixture: sourceAndUnrelatedSymlink},
 	{name: "link_existing_path", args: []string{"link"}, fixture: sourceAndExistingPath},
 	{name: "link_all_linked", args: []string{"link"}, fixture: sourceAndAllLinked},
@@ -73,6 +67,21 @@ var scenarios = []scenario{
 	{name: "unlink_none", args: []string{"unlink"}, fixture: writeSource},
 	{name: "unlink_untouched", args: []string{"unlink"}, fixture: sourceAndUntouchedTarget},
 	{name: "unlink_managed", args: []string{"unlink"}, fixture: sourceAndManagedLink},
+	{name: "unlink_not_installed", args: []string{"unlink"}},
+	{name: "skills_unlink_not_installed", args: []string{"skills", "unlink", "missing"}, fixture: writeSkills},
+	{name: "skills_link_none_installed", args: []string{"skills", "link", "git-release"}},
+	{name: "catalog_list_source", args: []string{"catalog", "--list", "--source", "src"}, fixture: catalogFixture},
+	{name: "catalog_source_joined", args: []string{"--source=src", "catalog"}, fixture: catalogFixture},
+	{name: "catalog_list_offline", args: []string{"catalog", "--list"}, fixture: catalogFixture},
+	{name: "catalog_list_empty", args: []string{"catalog", "--list", "--source", "src"}, fixture: emptyCheckout},
+	{name: "catalog_offline_empty", args: []string{"catalog", "--list"}},
+	{name: "catalog_not_checkout", args: []string{"catalog", "--list", "--source", "empty"}, fixture: emptyDir},
+	{name: "flag_bad_repo", args: []string{"catalog", "--list", "--repo", "foo"}},
+	{name: "flag_missing_value", args: []string{"catalog", "--list", "--repo"}},
+	{name: "flag_repeated", args: []string{"--source", "a", "--source=b", "catalog", "--list"}},
+	{name: "flag_not_allowed", args: []string{"--list", "--repo", "a/b"}},
+	{name: "flag_with_help", args: []string{"--repo", "a/b", "--help"}},
+	{name: "catalog_unknown", args: []string{"catalog", "--all"}},
 }
 
 func TestHelpWithoutHome(t *testing.T) {
@@ -124,6 +133,7 @@ func TestGoldenScenarios(t *testing.T) {
 				Stdout:      &stdout,
 				Stderr:      &stderr,
 				Interactive: false,
+				CodeloadURL: notFoundServer(t),
 			})
 
 			if want := readGoldenExit(t, sc.name, code); code != want {
@@ -163,21 +173,52 @@ func constStdin(input string) func(string) string {
 
 func writeSource(t *testing.T, home string) {
 	t.Helper()
+	handMadeSource(t, home)
+	install(t, home, store.InstructionsID)
+}
+
+// handMadeSource writes the instructions without listing them in the
+// manifest.
+func handMadeSource(t *testing.T, home string) {
+	t.Helper()
 	source := filepath.Join(home, harness.SourceDirName, harness.SourceFileName)
 	mustMkdirAll(t, filepath.Dir(source))
 	mustWriteFile(t, source, "# Shared instructions\n")
+}
+
+// install lists items already in the default store in its manifest.
+func install(t *testing.T, home string, ids ...string) {
+	t.Helper()
+	installIn(t, filepath.Join(home, harness.SourceDirName), ids...)
+}
+
+// installIn lists items already in the store at dir in its manifest.
+func installIn(t *testing.T, dir string, ids ...string) {
+	t.Helper()
+	m, err := store.LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		path, err := store.ItemPath(dir, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash, err := store.Hash(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Items = append(m.Items, store.Entry{ID: id, Source: "local:/src", Hash: hash})
+	}
+	if err := store.SaveManifest(dir, m); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func sourceAndClaudeDir(t *testing.T, home string) {
 	t.Helper()
 	writeSource(t, home)
 	mustMkdirAll(t, filepath.Join(home, ".claude"))
-}
-
-func writeCopySource(t *testing.T, home string) {
-	t.Helper()
-	mustMkdirAll(t, filepath.Join(home, "notes"))
-	mustWriteFile(t, filepath.Join(home, "notes", "AGENTS.md"), "# Existing instructions\nUse the shared guidelines.\n")
 }
 
 func sourceAndUnrelatedSymlink(t *testing.T, home string) {
@@ -239,13 +280,14 @@ func sourceAndUntouchedTarget(t *testing.T, home string) {
 
 func writeSkills(t *testing.T, home string) {
 	t.Helper()
-	root := filepath.Join(home, harness.SourceDirName, harness.SourceSkillsDirName)
+	root := filepath.Join(home, harness.SourceDirName, "skills", "global")
 	for _, name := range []string{"git-release", "pdf-tools", "synced"} {
 		mustMkdirAll(t, filepath.Join(root, name))
 		mustWriteFile(t, filepath.Join(root, name, "SKILL.md"), "# "+name+"\n")
 	}
 	mustMkdirAll(t, filepath.Join(root, "git-release", "scripts"))
 	mustWriteFile(t, filepath.Join(root, "git-release", "scripts", "release.sh"), "#!/bin/sh\n")
+	install(t, home, "skills/global/git-release", "skills/global/pdf-tools", "skills/global/synced")
 }
 
 func skillsWithManagedLink(t *testing.T, home string) {
@@ -253,7 +295,7 @@ func skillsWithManagedLink(t *testing.T, home string) {
 	writeSkills(t, home)
 	mustMkdirAll(t, filepath.Join(home, ".config", "opencode", "skills"))
 	mustSymlink(t,
-		filepath.Join(home, harness.SourceDirName, harness.SourceSkillsDirName, "git-release"),
+		filepath.Join(home, harness.SourceDirName, "skills", "global", "git-release"),
 		filepath.Join(home, ".config", "opencode", "skills", "git-release"))
 }
 
@@ -282,11 +324,11 @@ func TestSkillsEmptyDoesNotCreateRoot(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "No shared skills found at") {
+	if !strings.Contains(stdout.String(), "No skills installed in ~/.global-agents.") {
 		t.Errorf("stdout = %q, want the empty-state guidance", stdout.String())
 	}
-	if _, err := os.Stat(filepath.Join(home, harness.SourceDirName, harness.SourceSkillsDirName)); !os.IsNotExist(err) {
-		t.Errorf("the skills root was created or could not be checked: %v", err)
+	if _, err := os.Stat(filepath.Join(home, harness.SourceDirName)); !os.IsNotExist(err) {
+		t.Errorf("the store was created or could not be checked: %v", err)
 	}
 }
 
@@ -311,7 +353,7 @@ func TestLaunchSkillsPlainMatchesSkillsCommand(t *testing.T) {
 	}
 
 	const menuPrefix = "What do you want to manage?\n" +
-		"Choose: [1] global instructions (AGENTS.global.md)  [2] global skills (SKILL.md)  [q] cancel: "
+		"Choose: [1] instructions (AGENTS.global.md)  [2] skills  [q] cancel: "
 	want := menuPrefix + run([]string{"skills"}, "")
 	if got := run(nil, "2\n"); got != want {
 		t.Errorf("launch choice 2 mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
@@ -333,7 +375,7 @@ func TestModesDoNotRequireEachOther(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
 		}
-		if !strings.Contains(stdout.String(), "Shared skills:") {
+		if !strings.Contains(stdout.String(), "Skills in ~/.global-agents") {
 			t.Errorf("skills table missing:\n%s", stdout.String())
 		}
 		if _, err := os.Stat(filepath.Join(home, harness.SourceDirName, harness.SourceFileName)); !os.IsNotExist(err) {
@@ -361,12 +403,10 @@ func TestModesDoNotRequireEachOther(t *testing.T) {
 	})
 }
 
-func TestSkillsRootFileIsAnError(t *testing.T) {
+func TestSkillsMissingItemIsAnError(t *testing.T) {
 	home := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(home, harness.SourceDirName, "skills"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, harness.SourceDirName, harness.SourceSkillsDirName), []byte("not a directory\n"), 0o644); err != nil {
+	writeSkills(t, home)
+	if err := os.RemoveAll(filepath.Join(home, harness.SourceDirName, "skills", "global", "pdf-tools")); err != nil {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
@@ -380,8 +420,52 @@ func TestSkillsRootFileIsAnError(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "shared skills path is not a directory") {
-		t.Errorf("stderr = %q, want a not-a-directory error", stderr.String())
+	if want := "error: installed item is missing from the store: skills/global/pdf-tools\n"; stderr.String() != want {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestSkillsUseInstalledItemsFromEveryGroup(t *testing.T) {
+	home := t.TempDir()
+	writeSkills(t, home)
+	goSkill := filepath.Join(home, harness.SourceDirName, "skills", "go", "go-testing")
+	mustMkdirAll(t, goSkill)
+	mustWriteFile(t, filepath.Join(goSkill, "SKILL.md"), "# go-testing\n")
+	install(t, home, "skills/go/go-testing")
+	// A hand-made skill in the store is not installed.
+	manual := filepath.Join(home, harness.SourceDirName, "skills", "go", "manual")
+	mustMkdirAll(t, manual)
+	mustWriteFile(t, filepath.Join(manual, "SKILL.md"), "# manual\n")
+
+	var stdout, stderr bytes.Buffer
+	code := cli.RunWith([]string{"skills", "--list", "--all"}, cli.Options{
+		LookupEnv: lookupEnv(scenarioEnv(home)),
+		Cwd:       home,
+		Stdin:     strings.NewReader(""),
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+	})
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "go-testing") || strings.Contains(stdout.String(), "manual") {
+		t.Errorf("stdout lists the wrong skills:\n%s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = cli.RunWith([]string{"skills", "link", "go-testing"}, cli.Options{
+		LookupEnv: lookupEnv(scenarioEnv(home)),
+		Cwd:       home,
+		Stdin:     strings.NewReader("yes\n"),
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+	})
+	if code != 0 {
+		t.Fatalf("link exit code = %d, want 0; stderr:\n%s", code, stderr.String())
+	}
+	if dest, err := os.Readlink(filepath.Join(home, ".claude", "skills", "go-testing")); err != nil || dest != goSkill {
+		t.Errorf("claude link = %q, %v; want %s", dest, err, goSkill)
 	}
 }
 
@@ -430,7 +514,7 @@ func TestSkillsListIsReadOnly(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
 	}
 	managed := filepath.Join(home, ".config", "opencode", "skills", "git-release")
-	if dest, err := os.Readlink(managed); err != nil || dest != filepath.Join(home, harness.SourceDirName, harness.SourceSkillsDirName, "git-release") {
+	if dest, err := os.Readlink(managed); err != nil || dest != filepath.Join(home, harness.SourceDirName, "skills", "global", "git-release") {
 		t.Errorf("managed link changed: %q, %v", dest, err)
 	}
 	if _, err := os.Lstat(filepath.Join(home, ".agents", "skills", "git-release")); err == nil {

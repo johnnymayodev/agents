@@ -1,29 +1,33 @@
 # agent-links
 
-`agent-links` is a Go CLI and TUI that symlinks one shared config directory into
-the global locations of supported AI coding harnesses:
+`agent-links` is a Go CLI and TUI that downloads global instructions and skills
+from the [agents](../README.md) repository into a managed store, then symlinks
+them into the global locations of supported AI coding harnesses.
 
 ```text
-~/.global-agents/
+~/.global-agents/                     the store (default path)
+├── .agent-links.json                 what agent-links installed
 ├── AGENTS.global.md
-└── skills/global/<skill-name>/SKILL.md
+└── skills/<group>/<name>/SKILL.md
 ```
 
-This matches the layout of the [agents](../README.md) repository, so a checkout
-of it can serve as `~/.global-agents`. The instructions file is not named
-`AGENTS.md`, so agents working in that checkout don't load it as project
-instructions. Only `skills/global/` is linked; other directories under
-`skills/` hold skills that are not installed globally.
+The store mirrors the repository layout. The instructions file is not named
+`AGENTS.md`, so agents working in a checkout don't load it as project
+instructions.
 
 Links are per file and per skill. Existing files, directories, and unrelated
 symlinks are never overwritten.
 
-> **Upgrading from 0.5.x:** earlier versions linked `~/.global-agents/AGENTS.md`
-> and `~/.global-agents/skills/<name>`. Run `agent-links unlink` and
-> `agent-links skills` (clearing every link) with the old version first, move
-> the files to `~/.global-agents/AGENTS.global.md` and
-> `~/.global-agents/skills/global/<name>`, then link again. Otherwise the new
-> version reports the old links as unrelated symlinks and leaves them alone.
+> **Upgrading from 0.5.x:** 0.6.0 no longer links straight from a clone at
+> `~/.global-agents`. It only links items it downloaded into its store, which
+> it records in `.agent-links.json`. Links into a store without that file are
+> no longer shown as managed. To switch:
+>
+> 1. With 0.5.x, run `agent-links unlink` and clear every link in
+>    `agent-links skills`.
+> 2. With 0.6.0, open the Settings tab and set a new store path. A clone at
+>    `~/.global-agents` is left where it is.
+> 3. Download items in the Catalog tab, then link them in the Harnesses tab.
 
 ## Run
 
@@ -33,7 +37,30 @@ One-shot, no install, no `PATH` changes:
 curl -fsSL https://raw.githubusercontent.com/johnnymayodev/agents/main/agent-links/run.sh | bash
 ```
 
-Swap `main` for a tag or commit SHA to pin the script.
+Swap `main` for a tag or commit SHA to pin the script. It downloads the
+release binary for this machine, verifies its checksum, caches it, and reads
+items from the GitHub repository.
+
+From a clone, run the committed binary instead. It needs no Go and no network,
+and it reads items from the clone:
+
+```sh
+git clone https://github.com/johnnymayodev/agents.git
+```
+
+```sh
+cd agents
+```
+
+```sh
+./agent-links/run.sh
+```
+
+`run.sh` verifies `agent-links/bin/agent-links-<target>` against
+`agent-links/bin/checksums.txt` and refuses to run a modified binary. If the
+clone has no committed binary for this machine, it downloads the release
+binary instead. Running `agent-links/bin/agent-links-<target>` directly also
+reads items from its clone.
 
 ## Install
 
@@ -69,10 +96,6 @@ GOBIN=~/.local/bin go install github.com/johnnymayodev/agents/agent-links/cmd/ag
 Or build from a checkout:
 
 ```sh
-git clone https://github.com/johnnymayodev/agents.git
-```
-
-```sh
 cd agents/agent-links
 ```
 
@@ -88,38 +111,99 @@ static (glibc and musl). No native Windows.
 ## Usage
 
 ```text
-agent-links                          choose instructions or skills, then harnesses
-agent-links --all                    same, including undetected harnesses
-agent-links --list [--all]           print instruction targets
-agent-links link                     link instructions to all harnesses
-agent-links unlink                   remove managed instruction links
-agent-links skills [--all]           skills matrix for detected (or all) harnesses
-agent-links skills --list [--all]    print the skills matrix
-agent-links skills link <skill>      link one skill
-agent-links skills unlink <skill>    unlink one skill
+agent-links                          download items and link them into harnesses
+agent-links --all                    same, offering every supported harness
+agent-links --list [--all]           print the detected (or all) instruction targets
+agent-links link                     preview and confirm linking all supported harnesses
+agent-links unlink                   preview and confirm removal of managed links
+agent-links skills [--all]           open the Harnesses tab (non-terminal: skills table)
+agent-links skills --list [--all]    print the installed skills matrix
+agent-links skills link <skill>      preview and confirm linking one skill
+agent-links skills unlink <skill>    preview and confirm unlinking one skill
+agent-links catalog                  same as agent-links (non-terminal: catalog --list)
+agent-links catalog --list           print every item in the source and its store state
 agent-links --help                   print usage
 agent-links --version                print the version
 ```
 
-- In a terminal, `agent-links` opens a full-screen wizard: mode → setup (first
-  run only) → selection → review. `enter` applies, `esc` goes back, `ctrl+c`
-  cancels.
-- `--list` and `skills --list` are read-only and scriptable.
-- Removing links requires a terminal.
-- Instructions and skills are independent; skills mode never creates
-  `AGENTS.global.md`.
+Options for bare `agent-links` and `catalog`:
+
+```text
+--repo owner/name[@ref]              read items from a GitHub repository (ref defaults to main)
+--source <path>                      read items from a local checkout (wins over --repo)
+```
+
+- Without either option, items come from the committed binary's own clone
+  when there is one, otherwise from the saved repository (default
+  `johnnymayodev/agents@main`). `--repo` is not saved.
+- `--list`, `skills --list`, and `catalog --list` are read-only and
+  scriptable.
+- Every command links only what the store manifest lists as installed.
+- Removing links requires a terminal. Without one, the other commands fall
+  back to plain-text prompts and require a typed `yes` to apply: bare
+  `agent-links` asks whether to manage instructions or skills, and `catalog`
+  prints `catalog --list`. Downloading, updating, and deleting items, and
+  Settings, are terminal-only.
 - `HOME` must be absolute.
 
-| Screen        | Keys                                                                       |
-| ------------- | -------------------------------------------------------------------------- |
-| Mode menu     | `↑`/`↓` or `j`/`k`, `enter`, `1` instructions, `2` skills, `q` cancel      |
-| Setup menu    | `↑`/`↓` or `j`/`k`, `enter`, `1` copy, `2` blank, `esc` back              |
-| Harness picker | `↑`/`↓` or `j`/`k`, `space` toggle, `a` all, `n` none, `enter`, `?` help  |
-| Skills matrix | `↑`/`↓` rows, `←`/`→` harnesses, `space` toggle, `a` all, `n` clear, `enter`|
-| Review        | `enter` apply, `esc` back, `↑`/`↓`/`pgup`/`pgdown` scroll, `ctrl+c` cancel |
+### Tabs
 
-Without a terminal, interactive commands fall back to plain-text prompts and
-require a typed `yes` to apply.
+In a terminal, `agent-links` and `catalog` open on the Catalog tab and
+`skills` opens on the Harnesses tab. Every change goes through a review
+screen that shows the exact plan before anything happens.
+
+- **Catalog** lists `AGENTS.global.md` and every skill in the source, grouped
+  by folder. Mark items to download (`[+]`), update (`[↑]`), or delete
+  (`[-]`). `↑ update` means the source has different content, and `(local
+  edits)` means the store copy changed since it was installed; the review
+  warns before those edits are lost. Deleting an item removes its managed
+  links in every harness first. A file already in the store that matches the
+  source is recorded as installed without copying. If the download fails, the
+  tab shows installed items only.
+- **Harnesses** is a matrix of installed items (rows) by harnesses
+  (columns). `AGENTS.global.md` is the first row. Toggle cells to link or
+  unlink.
+- **Settings** shows the store path and the repository. Changing the store
+  path moves the store and repoints every harness symlink into it, in one
+  reviewed plan. Changing the repository downloads the new catalog.
+
+| Screen     | Keys                                                                                   |
+| ---------- | -------------------------------------------------------------------------------------- |
+| Any tab    | `tab`/`shift+tab` or `1`-`3` switch tabs, `q` quit, `?` more help                      |
+| Catalog    | `↑`/`↓` move, `space` download or delete, `u` update, `U` update all, `r` reset, `enter` review |
+| Harnesses  | `↑`/`↓` items, `←`/`→` harnesses, `space` toggle, `a` all, `n` none, `r` reset, `enter` review |
+| Settings   | `↑`/`↓` move, `enter` edit; while editing, `enter` review and `esc` cancel             |
+| Review     | `enter` apply, `esc` back, `pgup`/`pgdown` scroll, `ctrl+c` cancel                     |
+
+With pending changes, switching tabs is blocked and `q` asks again before
+quitting.
+
+## Store and config
+
+The config file is `${XDG_CONFIG_HOME:-~/.config}/agent-links/config.json`
+(absolute `XDG_CONFIG_HOME` only):
+
+```json
+{ "store": "/Users/me/.global-agents", "repo": "johnnymayodev/agents@main" }
+```
+
+A missing file means the defaults: the store at `~/.global-agents` and the
+repository `johnnymayodev/agents@main`. The Settings tab writes this file.
+
+- `.agent-links.json` in the store records each installed item with its
+  source and content hash. agent-links only overwrites or deletes items listed
+  there, so a hand-made file in the store is never touched.
+- Repositories download as one tarball from `codeload.github.com`. Only
+  `AGENTS.global.md` and `skills/` are kept. Links, unsafe paths, and
+  oversized archives are rejected.
+- Skill names must be unique across groups, because harness skill
+  directories are flat. A duplicate shows as unavailable in the Catalog.
+- A new store path must be absolute or start with `~/`, outside the current
+  store, and either missing or an empty directory. Across filesystems the
+  store is copied and checked, and the old copy is removed last. If any step
+  fails, the earlier steps are undone.
+- If the store is a git clone or a symlink, Settings asks for a different
+  path. Setting one leaves the clone and its links where they are.
 
 ## Supported harnesses
 
@@ -136,7 +220,11 @@ require a typed `yes` to apply.
 | Muse Code    | `$XDG_CONFIG_HOME/muse/AGENTS.md`                         | `$XDG_CONFIG_HOME/muse/skills` |
 | Antigravity  | `~/.gemini/AGENTS.md`                                     | `~/.gemini/config/skills`    |
 
-- Cursor has no global instructions file; it appears only in the skills matrix.
+- Only detected harnesses appear unless you pass `--all`. A harness counts as
+  detected when its instructions file is already a managed link, its
+  executable is on `PATH`, or its config directory exists.
+- Cursor has no global instructions file; its instructions cell is
+  unavailable.
 - OMP follows `PI_CONFIG_DIR`, `OMP_PROFILE`/`PI_PROFILE`, and
   `PI_CODING_AGENT_DIR`; Hermes follows `HERMES_HOME`; Muse Code follows an
   absolute `XDG_CONFIG_HOME`.
@@ -145,12 +233,11 @@ require a typed `yes` to apply.
 
 ## Skills
 
-- A skill is an immediate child directory of `~/.global-agents/skills/global/`
-  (or a symlink to one) containing a regular `SKILL.md`; the basename is the
-  name. Other directories under `skills/` are ignored.
+- A skill is a `skills/<group>/<name>` directory with a regular `SKILL.md`;
+  the directory name is the skill name.
 - The whole directory is linked, so scripts, references, and assets come along.
 - Frontmatter is not parsed; each harness validates its own metadata.
-- Conflict cells (`!`) are never overwritten; unavailable pairs (`–`) show a
+- Conflict cells (`!`) are never overwritten; unavailable cells (`–`) show a
   reason.
 - Links are created before any removal, so a failed create leaves existing links
   in place.
@@ -160,18 +247,18 @@ require a typed `yes` to apply.
 | Code | Meaning                                                                      |
 | ---- | ---------------------------------------------------------------------------- |
 | `0`  | Success, cancellation, declined confirmation, or nothing to do               |
-| `1`  | Runtime or validation error (bad `HOME`, malformed source, conflict, no TTY) |
+| `1`  | Runtime or validation error (bad `HOME` or config, broken store, conflict, no TTY, `catalog --list` offline) |
 | `2`  | Invalid command or arguments                                                 |
 
-The runner passes these through and adds `2` (unsupported platform), `126`/`127`
-(cannot launch or missing utility), and `129`/`130`/`143` (signal).
+The runner passes these through and adds `1` (checksum mismatch or failed
+download), `2` (unsupported platform), `126`/`127` (cannot launch or missing
+utility), and `129`/`130`/`143` (signal).
 
 ## Development
 
 ```sh
-git clone https://github.com/johnnymayodev/agents.git
 cd agents/agent-links
-go run ./cmd/agent-links
+go run ./cmd/agent-links --source ..
 
 gofmt -l .
 go vet ./...
@@ -184,7 +271,8 @@ Tests are hermetic; point `HOME` at a temp directory for manual runs.
 ## Releases and security
 
 - Releases are tag-driven; bump `version=` in `run.sh` and push the matching
-  `vX.Y.Z` tag.
+  `vX.Y.Z` tag. The release workflow then opens a PR that commits the
+  binaries to `bin/`.
 - Verify any asset with
   `gh attestation verify <file> --repo johnnymayodev/agents`.
 - See [`SECURITY.md`](SECURITY.md) for reporting and what checksums prove.

@@ -30,6 +30,12 @@ Reports are handled on a best-effort basis.
   see [Releases and security](README.md#releases-and-security). Releases published before
   attestations were added, and older releases without a `run.sh` asset, have no
   attestation.
+- **Committed binaries are trusted as the checkout is.** From a checkout,
+  `run.sh` verifies `bin/agent-links-<target>` against `bin/checksums.txt`
+  from the same commit. That catches corruption and a binary changed without
+  its checksum, not a commit that changes both. The release workflow writes
+  both files from the attested release assets, so `gh attestation verify`
+  works on a committed binary too.
 - **The cache is a local-user boundary.** `run.sh` forces the per-version cache
   directory `0700`, the cached binary `0700`, and the cached checksum file
   `0600`, and rejects symlinked cache entries and group- or world-writable
@@ -46,9 +52,10 @@ Reports are handled on a best-effort basis.
 
 - **Path traversal and symlinks.** Skill names must be one plain path
   component; absolute names, `/`, `\`, `.`, `..`, and control characters are
-  rejected for `skills link` and `skills unlink`, and for discovered skill
-  directories. The tool only creates symlinks and removes symlinks it manages;
-  it never overwrites an existing file, directory, or unrelated symlink. Each
+  rejected for `skills link` and `skills unlink`, for store manifest item
+  IDs, and for catalog skill directories. In harness locations, the tool only
+  creates symlinks and removes or repoints symlinks into its store; it never
+  overwrites an existing file, directory, or unrelated symlink. Each
   destination is re-checked immediately before it is changed. That check is not
   atomic with the change, so a concurrent replacement in the gap is not
   prevented.
@@ -59,6 +66,13 @@ Reports are handled on a best-effort basis.
   redirects restricted to `https`), come from this repository's release URLs,
   and are verified against the SHA-256 checksum before the binary is executed.
   A mismatch aborts the run.
+- **Repository tarballs.** The catalog downloads one tarball over HTTPS from
+  `codeload.github.com` and reads it in memory. Entries outside the single
+  top-level directory, absolute or `..` paths, and links or special files
+  among the kept `AGENTS.global.md` and `skills/` are rejected; the stream,
+  the kept bytes, and each file are size-capped. Items are staged in the store
+  and hash-checked before they are renamed into place, and only items listed
+  in the store manifest are ever overwritten or deleted.
 - **Platforms.** macOS and Linux on x64 and arm64 are supported; the static
   Linux binaries also run on musl systems. Native Windows is not supported, and
   WSL uses the Linux assets.

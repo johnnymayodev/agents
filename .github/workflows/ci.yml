@@ -131,6 +131,45 @@ jobs:
             sha256sum --strict -c "checksums-$target.txt"
           done
 
+  committed-binaries:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check bin/checksums.txt matches bin/
+        run: |
+          # The release workflow opens a PR that fills bin/; until the first
+          # one is merged there is nothing to check.
+          if [ ! -d bin ]; then
+            printf 'no committed binaries in bin/\n'
+            exit 0
+          fi
+          cd bin
+          if [ ! -f checksums.txt ]; then
+            printf 'error: bin/ has no checksums.txt\n' >&2
+            exit 1
+          fi
+          expected="$(printf 'agent-links-%s\n' darwin-arm64 darwin-x64 linux-arm64 linux-x64)"
+          listed="$(awk '{ print $2 }' checksums.txt | sort)"
+          present="$(find . -maxdepth 1 -type f ! -name checksums.txt | sed 's|^\./||' | sort)"
+          if [ "$listed" != "$expected" ]; then
+            printf 'error: bin/checksums.txt must list exactly:\n%s\ngot:\n%s\n' "$expected" "$listed" >&2
+            exit 1
+          fi
+          if [ "$present" != "$expected" ]; then
+            printf 'error: bin/ must hold exactly:\n%s\ngot:\n%s\n' "$expected" "$present" >&2
+            exit 1
+          fi
+          if ! sha256sum --strict -c checksums.txt; then
+            printf 'error: bin/ does not match bin/checksums.txt\n' >&2
+            exit 1
+          fi
+          for name in $expected; do
+            if [ ! -x "$name" ]; then
+              printf 'error: bin/%s is not executable\n' "$name" >&2
+              exit 1
+            fi
+          done
+
   lint:
     runs-on: ubuntu-24.04
     steps:

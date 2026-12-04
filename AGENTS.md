@@ -8,18 +8,20 @@ the global instructions every harness loads, the shared skills, and the
 repositories: `johnnymayodev/AGENTS.md`, `johnnymayodev/SKILLS.md`, and
 `johnnymayodev/Global-AGENTS.md`. Their history is preserved here.
 
-A checkout is meant to serve as the `~/.global-agents` source directory that
-`agent-links` reads from. That's why the top-level layout matches what the tool
-expects:
+`agent-links` reads its catalog from this repository: from a checkout, or
+from a GitHub tarball of it. It downloads the items a user picks into a
+separate store (`~/.global-agents` by default) and links them from there. The
+store mirrors the top-level layout, which is why the layout matters:
 
 ```text
 AGENTS.md                        this file: how to work in this repository
 README.md                        human overview, setup, and credits
 AGENTS.global.md                 the global instructions (content, not instructions for you)
-skills/global/<name>/SKILL.md    global skills, linked into every harness
-skills/<group>/<name>/SKILL.md   other skill groups (languages, systems, services), not linked globally
-agent-links/                     Go CLI/TUI that symlinks AGENTS.global.md and skills/global/ into harnesses
+skills/<group>/<name>/SKILL.md   skills grouped by folder (global, languages, systems, services)
+agent-links/                     Go CLI/TUI that downloads the items and symlinks them into harnesses
+agent-links/bin/                 release binaries and checksums.txt, committed by the release workflow
 .github/                         CI, release, and Dependabot config for agent-links
+.gitattributes                   marks the committed binaries as binary and generated
 ```
 
 ## The global instructions file is content
@@ -34,7 +36,7 @@ already loaded it globally.
   in this repository. Its name keeps agents working here from loading it as
   project instructions.
 - `agent-links` reads it from exactly `AGENTS.global.md` at the repository root
-  (`harness.SourceFileName`). Moving it means changing the tool, its tests,
+  and the store root (`harness.SourceFileName`). Moving it means changing the tool, its tests,
   and its docs in the same change.
 - Keep edits to it small and in the existing voice. Each rule should stand on
   its own, because many agents and harnesses read it.
@@ -43,11 +45,12 @@ already loaded it globally.
 
 - Skills are grouped under `skills/<group>/<name>/SKILL.md`. The directory
   name is the skill name and must match the frontmatter `name`.
-- `skills/global/` holds skills every harness gets. `agent-links` links only
-  its immediate children (`harness.SourceSkillsDirName`).
-- Other groups, such as a programming language, system, or service, go in
-  their own `skills/<group>/` directory. They are not linked globally; install
-  them per project or by hand.
+- `skills/global/` holds general-purpose skills. Other groups, such as a
+  programming language, system, or service, go in their own `skills/<group>/`
+  directory. `agent-links` offers every group in its Catalog; users choose
+  which skills to download and link.
+- Skill names must be unique across all groups, because harness skill
+  directories are flat. `agent-links` shows a duplicate as unavailable.
 - Scripts, references, and assets live inside the skill directory, because
   `agent-links` links the whole directory.
 - Skills with scripts have tests next to them. Run them after changing the
@@ -79,6 +82,10 @@ go build ./...
 Releases are tag-driven from `main`. A `vX.Y.Z` tag releases `agent-links` and
 must match `version=` in `agent-links/run.sh`. See the release procedure in
 `agent-links/AGENTS.md`.
+
+Never edit `agent-links/bin/` by hand. After each release, the release workflow
+opens a PR that replaces the binaries and `checksums.txt`; CI checks that they
+match.
 
 ## Documentation
 

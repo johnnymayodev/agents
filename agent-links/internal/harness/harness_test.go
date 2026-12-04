@@ -37,7 +37,7 @@ func TestBuildContextRequiresHome(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := BuildContext(lookupFrom(tc.env), "/work")
+			_, err := BuildContext(lookupFrom(tc.env), "/work", "")
 			if err == nil || err.Error() != tc.wantErr {
 				t.Fatalf("BuildContext error = %v, want %q", err, tc.wantErr)
 			}
@@ -46,7 +46,7 @@ func TestBuildContextRequiresHome(t *testing.T) {
 }
 
 func TestBuildContextDefaultPaths(t *testing.T) {
-	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": "/home/user"}), "/work")
+	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": "/home/user"}), "/work", "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestBuildContextRelativeEnvResolved(t *testing.T) {
 		"PI_CODING_AGENT_DIR": "rel-agent",
 		"PI_CONFIG_DIR":       "rel-config",
 	}
-	ctx, err := BuildContext(lookupFrom(env), "/work/dir")
+	ctx, err := BuildContext(lookupFrom(env), "/work/dir", "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestBuildContextAbsoluteEnvKept(t *testing.T) {
 		"PI_CONFIG_DIR":       "/abs/config",
 		"PI_CODING_AGENT_DIR": "/abs/agent",
 	}
-	ctx, err := BuildContext(lookupFrom(env), "/work")
+	ctx, err := BuildContext(lookupFrom(env), "/work", "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestBuildContextOmpProfile(t *testing.T) {
 			for key, value := range tc.env {
 				env[key] = value
 			}
-			ctx, err := BuildContext(lookupFrom(env), "/work")
+			ctx, err := BuildContext(lookupFrom(env), "/work", "")
 			if err != nil {
 				t.Fatalf("BuildContext: %v", err)
 			}
@@ -497,7 +497,7 @@ func TestHasExecutable(t *testing.T) {
 func TestIsInstalled(t *testing.T) {
 	home := t.TempDir()
 	cwd := t.TempDir()
-	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), cwd)
+	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), cwd, "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
@@ -534,7 +534,7 @@ func TestIsInstalled(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(bin, "tool"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		pathCtx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": bin}), cwd)
+		pathCtx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": bin}), cwd, "")
 		if err != nil {
 			t.Fatalf("BuildContext: %v", err)
 		}
@@ -557,7 +557,7 @@ func TestIsInstalled(t *testing.T) {
 
 func TestVisible(t *testing.T) {
 	home := t.TempDir()
-	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir())
+	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
@@ -588,7 +588,7 @@ func TestVisible(t *testing.T) {
 }
 
 func TestCursorIsSkillsOnly(t *testing.T) {
-	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": "/home/user"}), "/work")
+	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": "/home/user"}), "/work", "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
@@ -598,5 +598,32 @@ func TestCursorIsSkillsOnly(t *testing.T) {
 	}
 	if got, want := cursor.SkillsDir, "/home/user/.cursor/skills"; got != want {
 		t.Errorf("cursor SkillsDir = %q, want %q", got, want)
+	}
+}
+
+func TestBuildContextStore(t *testing.T) {
+	env := lookupFrom(map[string]string{"HOME": "/home/user"})
+
+	ctx, err := BuildContext(env, "/work", "")
+	if err != nil {
+		t.Fatalf("BuildContext: %v", err)
+	}
+	if ctx.Store != "/home/user/.global-agents" {
+		t.Errorf("default Store = %q", ctx.Store)
+	}
+
+	ctx, err = BuildContext(env, "/work", "/srv/agents/")
+	if err != nil {
+		t.Fatalf("BuildContext: %v", err)
+	}
+	if ctx.Store != "/srv/agents" {
+		t.Errorf("Store = %q", ctx.Store)
+	}
+	if ctx.SourceFile != "/srv/agents/AGENTS.global.md" {
+		t.Errorf("SourceFile = %q", ctx.SourceFile)
+	}
+
+	if _, err := BuildContext(env, "/work", "relative"); err == nil || err.Error() != "store must be an absolute path: relative" {
+		t.Errorf("relative store error = %v", err)
 	}
 }

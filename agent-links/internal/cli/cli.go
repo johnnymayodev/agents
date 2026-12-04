@@ -4,31 +4,42 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/x/term"
+	"github.com/johnnymayodev/agents/agent-links/internal/catalog"
+	"github.com/johnnymayodev/agents/agent-links/internal/config"
 	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 	"github.com/johnnymayodev/agents/agent-links/internal/plan"
 	"github.com/johnnymayodev/agents/agent-links/internal/skill"
+	"github.com/johnnymayodev/agents/agent-links/internal/store"
 	"github.com/johnnymayodev/agents/agent-links/internal/ui"
 )
 
 // usage is printed to stdout for --help and to stderr for invalid usage.
 const usage = `usage:
-  agent-links                          choose instructions or skills, then harnesses
-  agent-links --all                    choose instructions or skills, then all harnesses
+  agent-links                          download items and link them into harnesses
+  agent-links --all                    same, offering every supported harness
   agent-links --list [--all]           print the detected (or all) instruction targets
   agent-links link                     preview and confirm linking all supported harnesses
   agent-links unlink                   preview and confirm removal of managed links
-  agent-links skills [--all]           manage shared skills for detected (or all) harnesses
-  agent-links skills --list [--all]    print the shared skills matrix
+  agent-links skills [--all]           open the Harnesses tab (non-terminal: skills table)
+  agent-links skills --list [--all]    print the installed skills matrix
   agent-links skills link <skill>      preview and confirm linking one skill
   agent-links skills unlink <skill>    preview and confirm unlinking one skill
-  agent-links --version                print the version`
+  agent-links catalog                  same as agent-links (non-terminal: catalog --list)
+  agent-links catalog --list           print every item in the source and its store state
+  agent-links --version                print the version
+
+options (bare agent-links and catalog):
+  --repo owner/name[@ref]              read items from a GitHub repository
+  --source <path>                      read items from a local checkout (wins over --repo)`
 
 // Options injects the process environment and streams. Run fills them from
 // the real process; tests inject their own.
@@ -45,6 +56,17 @@ type Options struct {
 	// it nil in tests, which keeps the inherited-stdin behavior. RunWith does
 	// not close a caller-supplied TTY.
 	TTY *os.File
+
+	// Executable is the running binary's resolved path. When it is a
+	// committed binary inside a checkout, that checkout is the source unless
+	// --source or --repo is given. Run fills it; "" disables the lookup.
+	Executable string
+
+	// HTTPClient and CodeloadURL override how repository tarballs are
+	// downloaded; tests point them at a local server. Nil and "" mean a
+	// client with a 30-second timeout and catalog.CodeloadURL.
+	HTTPClient  *http.Client
+	CodeloadURL string
 }
 
 // Run executes the CLI against the process environment, standard streams, and
@@ -62,6 +84,11 @@ func Run(args []string) int {
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
 		Interactive: interactive,
+	}
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			opts.Executable = resolved
+		}
 	}
 	if interactive {
 		// Bubble Tea's cancel reader picks its macOS kqueue path when the
@@ -95,7 +122,31 @@ func RunWith(args []string, opts Options) int {
 		return 0
 	}
 
-	ctx, err := harness.BuildContext(opts.LookupEnv, opts.Cwd)
+	args, flags, err := extractSourceFlags(args)
+	if err != nil {
+		fmt.Fprintf(opts.Stderr, "error: %v\n", err)
+		fmt.Fprintln(opts.Stderr, usage)
+		return 2
+	}
+	if flags.any() && !acceptsSourceFlags(args) {
+		fmt.Fprintln(opts.Stderr, usage)
+		return 2
+	}
+	if !flags.any() {
+		if root, ok := checkoutOf(opts.Executable); ok {
+			flags = sourceFlags{source: root, hasSource: true, fromCheckout: true}
+		}
+	}
+
+	home, err := harness.ResolveHome(opts.LookupEnv)
+	if err != nil {
+		return fail(opts.Stderr, err)
+	}
+	cfg, err := config.Load(config.Path(harness.ConfigHome(opts.LookupEnv, home)))
+	if err != nil {
+		return fail(opts.Stderr, err)
+	}
+	ctx, err := harness.BuildContext(opts.LookupEnv, opts.Cwd, cfg.Store)
 	if err != nil {
 		return fail(opts.Stderr, err)
 	}
@@ -111,13 +162,17 @@ func RunWith(args []string, opts Options) int {
 	var runErr error
 	switch {
 	case len(args) == 0 || (len(args) == 1 && args[0] == "--all"):
-		runErr = launchFlow(ctx, prompt, len(args) == 1 && args[0] == "--all")
+		runErr = launchFlow(ctx, prompt, len(args) == 1 && args[0] == "--all", opts, cfg, flags)
 	case args[0] == "--list" && (len(args) == 1 || (len(args) == 2 && args[1] == "--all")):
 		runErr = listFlow(ctx, prompt, len(args) == 2)
 	case len(args) == 1 && args[0] == "link":
 		runErr = linkFlow(ctx, prompt)
 	case len(args) == 1 && args[0] == "unlink":
 		runErr = unlinkFlow(ctx, prompt)
+	case len(args) == 1 && args[0] == "catalog" && prompt.Interactive:
+		runErr = launchFlowTUI(ctx, prompt, false, opts, cfg, flags, ui.TabCatalog)
+	case args[0] == "catalog" && (len(args) == 1 || (len(args) == 2 && args[1] == "--list")):
+		runErr = catalogListFlow(ctx, prompt, opts, cfg, flags)
 	case args[0] == "skills":
 		inv, ok := parseSkillsInvocation(args[1:])
 		if !ok {
@@ -128,10 +183,13 @@ func RunWith(args []string, opts Options) int {
 			fmt.Fprintln(opts.Stdout, usage)
 			return 0
 		}
-		runErr = skillsFlowDispatch(ctx, prompt, inv)
+		runErr = skillsFlowDispatch(ctx, prompt, inv, opts, cfg)
 	default:
 		fmt.Fprintln(opts.Stderr, usage)
 		return 2
+	}
+	if errors.Is(runErr, errReported) {
+		return 1
 	}
 	if runErr != nil {
 		return fail(opts.Stderr, runErr)
@@ -214,11 +272,11 @@ func fail(stderr io.Writer, err error) int {
 	return 1
 }
 
-// launchFlow offers the instruction and skills modes, then runs the chosen
-// flow.
-func launchFlow(ctx harness.Context, p ui.Prompter, showAll bool) error {
+// launchFlow opens the tabs in a terminal and otherwise offers the
+// instruction and skills modes as line prompts.
+func launchFlow(ctx harness.Context, p ui.Prompter, showAll bool, opts Options, cfg config.Config, flags sourceFlags) error {
 	if p.Interactive {
-		return launchFlowTUI(ctx, p, showAll)
+		return launchFlowTUI(ctx, p, showAll, opts, cfg, flags, ui.TabCatalog)
 	}
 	return launchFlowPlain(ctx, p, showAll)
 }
@@ -226,7 +284,7 @@ func launchFlow(ctx harness.Context, p ui.Prompter, showAll bool) error {
 func launchFlowPlain(ctx harness.Context, p ui.Prompter, showAll bool) error {
 	fmt.Fprintln(p.Out, "What do you want to manage?")
 	for {
-		choice, ok := p.Ask("Choose: [1] global instructions (AGENTS.global.md)  [2] global skills (SKILL.md)  [q] cancel: ")
+		choice, ok := p.Ask("Choose: [1] instructions (AGENTS.global.md)  [2] skills  [q] cancel: ")
 		if !ok {
 			fmt.Fprintln(p.Out, "Cancelled. No changes made.")
 			return nil
@@ -240,107 +298,148 @@ func launchFlowPlain(ctx harness.Context, p ui.Prompter, showAll bool) error {
 		case "2":
 			return skillsFlow(ctx, p, showAll)
 		default:
-			fmt.Fprintln(p.Out, `Enter "1" to manage global instructions, "2" to manage global skills, or "q" to cancel.`)
+			fmt.Fprintln(p.Out, `Enter "1" to manage instructions, "2" to manage skills, or "q" to cancel.`)
 		}
 	}
 }
 
-func launchFlowTUI(ctx harness.Context, p ui.Prompter, showAll bool) error {
-	var instructionsErr error
-	exists, err := harness.SourceFileExists(ctx)
-	if err != nil {
-		instructionsErr = err
+// launchFlowTUI runs the Catalog, Harnesses, and Settings tabs, starting on
+// start. A local source opens before the program starts; a repository
+// downloads in the background. A bad source is an error before the program
+// starts.
+func launchFlowTUI(ctx harness.Context, p ui.Prompter, showAll bool, opts Options, cfg config.Config, flags sourceFlags, start ui.Tab) error {
+	state := &tuiState{
+		ctx:        ctx,
+		cfg:        cfg,
+		configPath: config.Path(harness.ConfigHome(opts.LookupEnv, ctx.Home)),
+		opts:       opts,
+		flags:      flags,
 	}
-	var visibleInstructions []harness.Harness
-	var current map[string]bool
-	if instructionsErr == nil {
-		visibleInstructions, err = harness.Visible(ctx, showAll)
+	catalogFlow := ui.CatalogFlow{
+		Store: harness.DisplayPath(ctx.Store, ctx.Home),
+		Entries: func(src *catalog.Source) ([]ui.CatalogEntry, error) {
+			return catalogEntries(state.ctx, src)
+		},
+		Review: func(src *catalog.Source, req ui.CatalogRequest) (ui.Review, bool, error) {
+			return storeReview(state.ctx)(src, req)
+		},
+	}
+	if flags.hasSource {
+		src, err := localSource(opts, flags.source)
 		if err != nil {
-			instructionsErr = err
-		} else {
-			current, err = managedSelection(visibleInstructions, ctx)
-			if err != nil {
-				instructionsErr = err
-			}
+			return err
 		}
-	}
-
-	var skillsErr error
-	var skills []skill.Skill
-	var matrix ui.SkillsMatrix
-	skills, err = skill.Discover(ctx.SourceSkillsDir)
-	if err != nil {
-		skillsErr = err
+		catalogFlow.Source = src
+		catalogFlow.Where = src.Label
 	} else {
-		visibleSkills, err := harness.VisibleSkills(ctx, showAll)
+		repo, err := sourceRepo(cfg, flags)
 		if err != nil {
-			skillsErr = err
-		} else {
-			matrix, err = buildSkillsMatrix(ctx, skills, visibleSkills)
+			return err
+		}
+		catalogFlow.Where = repo.String()
+		catalogFlow.Fetch = func() (*catalog.Source, error) {
+			repo, err := sourceRepo(state.cfg, flags)
 			if err != nil {
-				skillsErr = err
+				return nil, err
 			}
+			src, err := fetchRepo(opts, repo)
+			var offline offlineError
+			if errors.As(err, &offline) {
+				return nil, offline.err
+			}
+			return src, err
 		}
 	}
+	entries, err := catalogEntries(ctx, catalogFlow.Source)
+	if err != nil {
+		return err
+	}
 
-	result, err := ui.RunWizard(ui.WizardFlow{
-		Harnesses:         visibleInstructions,
-		Ctx:               ctx,
-		Initial:           current,
-		Setup:             instructionsErr == nil && !exists,
-		Review:            reconcileReview(visibleInstructions, ctx, p),
-		Launch:            true,
-		InstructionsError: instructionsErr,
-		SkillsError:       skillsErr,
-		Skills:            &matrix,
-		SkillsReview:      skillsReconcileReview(matrix, ctx, p),
+	result, err := ui.RunTabs(ui.TabsFlow{
+		Catalog: catalogFlow,
+		Entries: entries,
+		Harnesses: func() ui.WizardFlow {
+			return harnessesFlow(state.ctx, showAll)
+		},
+		Settings: state.settingsFlow,
+		Start:    start,
 	}, p.TTY)
 	if err != nil {
 		return err
 	}
-	return finishWizard(result, p.Out)
-}
-
-// finishWizard prints the wizard's notices and outcome, then applies the
-// reviewed plan when the wizard applied one. It owns the post-wizard output
-// order shared by the interactive flows.
-func finishWizard(result ui.WizardResult, out io.Writer) error {
-	for _, notice := range result.Notices {
-		fmt.Fprintln(out, notice)
+	if len(result.Outputs) == 0 {
+		fmt.Fprintln(p.Out, "No changes made.")
 	}
-	if line := wizardOutcome(result); line != "" {
-		fmt.Fprintln(out, line)
+	for i, output := range result.Outputs {
+		if i > 0 {
+			fmt.Fprintln(p.Out)
+		}
+		if output != "" {
+			fmt.Fprintln(p.Out, output)
+		}
 	}
-	if result.Applied {
-		fmt.Fprintln(out, result.Review.Summary)
-		return result.Review.Apply()
+	if result.Failed {
+		return errReported
 	}
 	return nil
 }
 
-// wizardOutcome is the wizard's closing line. When setup created the
-// instructions file, the only thing that could remain unchanged is the links.
-func wizardOutcome(result ui.WizardResult) string {
-	switch {
-	case result.Cancelled:
-		if result.Created {
-			return "Cancelled. No links were changed."
+// storeReview builds the review for the Catalog tab's marks.
+func storeReview(ctx harness.Context) func(*catalog.Source, ui.CatalogRequest) (ui.Review, bool, error) {
+	return func(src *catalog.Source, req ui.CatalogRequest) (ui.Review, bool, error) {
+		storePlan, err := plan.Store(ctx, src, plan.StoreRequest(req))
+		if err != nil {
+			return ui.Review{}, false, err
 		}
-		return "Cancelled. No changes made."
-	case result.NoChanges:
-		if result.Created {
-			return "No links were changed."
-		}
-		return "No changes made."
+		return ui.Review{
+			Text: plan.RenderStorePlan(storePlan, ctx),
+			Apply: func(stdout, stderr io.Writer) error {
+				return plan.ApplyStore(storePlan, ctx, stdout, stderr)
+			},
+		}, true, nil
 	}
-	return ""
+}
+
+// harnessesFlow prepares the Harnesses tab: one matrix over the installed
+// items. A failure shows in the tab instead of the matrix.
+func harnessesFlow(ctx harness.Context, showAll bool) ui.WizardFlow {
+	flow := ui.WizardFlow{Ctx: ctx}
+	installed, err := store.LoadInstalled(ctx.Store)
+	if err == nil {
+		var visible []harness.Harness
+		visible, err = harness.VisibleSkills(ctx, showAll)
+		if err == nil {
+			var matrix ui.SkillsMatrix
+			matrix, err = buildSkillsMatrix(ctx, installed.Instructions, installed.Skills, visible)
+			flow.Matrix = &matrix
+			flow.Review = matrixReview(matrix, ctx)
+		}
+	}
+	flow.InstructionsMissing = !installed.Instructions
+	flow.Error = err
+	return flow
+}
+
+// errInstructionsMissing is the error for instruction commands when the
+// instructions are not installed.
+var errInstructionsMissing = errors.New("AGENTS.global.md is not in the store; download it with agent-links catalog")
+
+// requireInstructions fails unless the manifest lists the instructions.
+func requireInstructions(ctx harness.Context, missing error) error {
+	installed, err := store.LoadInstalled(ctx.Store)
+	if err != nil {
+		return err
+	}
+	if !installed.Instructions {
+		return missing
+	}
+	return nil
 }
 
 // pickerFlowPlain prints the table and the non-interactive notice; choosing
 // harnesses needs a terminal.
 func pickerFlowPlain(ctx harness.Context, p ui.Prompter, showAll bool) error {
-	ok, _, err := p.EnsureSourceFile(ctx)
-	if err != nil || !ok {
+	if err := requireInstructions(ctx, errInstructionsMissing); err != nil {
 		return err
 	}
 
@@ -383,26 +482,12 @@ func listFlow(ctx harness.Context, p ui.Prompter, showAll bool) error {
 	return nil
 }
 
-// linkFlow ensures the source file and links every supported harness.
+// linkFlow links the installed instructions into every supported harness.
 func linkFlow(ctx harness.Context, p ui.Prompter) error {
-	ok, created, err := p.EnsureSourceFile(ctx)
-	if err != nil || !ok {
+	if err := requireInstructions(ctx, errInstructionsMissing); err != nil {
 		return err
 	}
-	return linkTargets(harness.WithInstructions(ctx.Harnesses), ctx, p, created)
-}
-
-// linkNoChangesLine is the no-op outcome for a link plan. Interactive runs
-// that created the instructions file this run report that only the links were
-// unchanged; plain-text output keeps its historical wording.
-func linkNoChangesLine(created, interactive bool) string {
-	if created && interactive {
-		return "No links were changed."
-	}
-	return "No changes made."
-}
-
-func linkTargets(targets []harness.Harness, ctx harness.Context, p ui.Prompter, created bool) error {
+	targets := harness.WithInstructions(ctx.Harnesses)
 	linkPlan, err := plan.Links(targets, ctx)
 	if err != nil {
 		return err
@@ -414,7 +499,7 @@ func linkTargets(targets []harness.Harness, ctx harness.Context, p ui.Prompter, 
 	planText := plan.RenderLinkPlan(linkPlan, ctx)
 	if len(linkPlan.ToCreate) == 0 {
 		fmt.Fprintln(p.Out, planText)
-		fmt.Fprintln(p.Out, linkNoChangesLine(created, p.Interactive))
+		fmt.Fprintln(p.Out, "No changes made.")
 		printLinkNotes(notes, p.Err)
 		return nil
 	}
@@ -424,7 +509,6 @@ func linkTargets(targets []harness.Harness, ctx harness.Context, p ui.Prompter, 
 		fmt.Sprintf(`Type "yes" to create the %d symlink(s) listed above: `, len(linkPlan.ToCreate)),
 		fmt.Sprintf("Confirmation received; creating %d symlink(s).", len(linkPlan.ToCreate)),
 		"",
-		created,
 	)
 	if err != nil {
 		return err
@@ -441,6 +525,9 @@ func linkTargets(targets []harness.Harness, ctx harness.Context, p ui.Prompter, 
 
 // unlinkFlow removes managed links; removal needs interactive confirmation.
 func unlinkFlow(ctx harness.Context, p ui.Prompter) error {
+	if err := requireInstructions(ctx, errors.New("AGENTS.global.md is not installed; no changes made")); err != nil {
+		return err
+	}
 	unlinkPlan, err := plan.Unlinks(harness.WithInstructions(ctx.Harnesses), ctx)
 	if err != nil {
 		return err
@@ -457,7 +544,6 @@ func unlinkFlow(ctx harness.Context, p ui.Prompter) error {
 		fmt.Sprintf(`Type "yes" to remove the %d managed symlink(s) listed above: `, len(unlinkPlan.ToRemove)),
 		fmt.Sprintf("Confirmation received; removing %d managed symlink(s).", len(unlinkPlan.ToRemove)),
 		"removal requires interactive confirmation; no changes made",
-		false,
 	)
 	if err != nil {
 		return err
@@ -468,89 +554,91 @@ func unlinkFlow(ctx harness.Context, p ui.Prompter) error {
 	return plan.RemoveManagedLinks(unlinkPlan.ToRemove, ctx, p.Out, p.Err)
 }
 
-// reconcileReview adapts the picker's reconciliation to the wizard's review
-// step: it builds the plan text, the confirmation line, and the apply closure
-// from one reconcile pass, so the plan the user approved is exactly the plan
-// that runs.
-func reconcileReview(visible []harness.Harness, ctx harness.Context, p ui.Prompter) func(map[string]bool) (ui.Review, bool, error) {
+// matrixReview builds the review for a Harnesses tab selection: the
+// instructions row becomes an instructions plan and the skill rows a skills
+// plan, applied in that order. The plans the review shows are exactly the
+// plans that run.
+func matrixReview(matrix ui.SkillsMatrix, ctx harness.Context) func(map[string]bool) (ui.Review, bool, error) {
 	return func(selected map[string]bool) (ui.Review, bool, error) {
-		reconcilePlan, err := plan.Reconcile(visible, selected, ctx)
+		var targets, chosen []harness.Harness
+		chosenIDs := make(map[string]bool)
+		if hasRow(matrix, ui.InstructionsRow) {
+			for _, h := range harness.WithInstructions(matrix.Harnesses) {
+				targets = append(targets, h)
+				if selected[skill.CellKey(ui.InstructionsRow, h.ID)] {
+					chosen = append(chosen, h)
+					chosenIDs[h.ID] = true
+				}
+			}
+		}
+		reconcilePlan, err := plan.Reconcile(targets, chosenIDs, ctx)
 		if err != nil {
 			return ui.Review{}, false, err
 		}
-		if len(reconcilePlan.ToCreate) == 0 && len(reconcilePlan.ToRemove) == 0 {
+		skillsPlan, err := plan.SkillReconcile(matrixPlanCells(matrix), selected)
+		if err != nil {
+			return ui.Review{}, false, err
+		}
+		instructionsChange := len(reconcilePlan.ToCreate) > 0 || len(reconcilePlan.ToRemove) > 0
+		skillsChange := len(skillsPlan.ToCreate) > 0 || len(skillsPlan.ToRemove) > 0
+		if !instructionsChange && !skillsChange {
 			return ui.Review{}, false, nil
-		}
-
-		var changes []string
-		if len(reconcilePlan.ToCreate) > 0 {
-			changes = append(changes, fmt.Sprintf("create %d symlink(s)", len(reconcilePlan.ToCreate)))
-		}
-		if len(reconcilePlan.ToRemove) > 0 {
-			changes = append(changes, fmt.Sprintf("remove %d managed symlink(s)", len(reconcilePlan.ToRemove)))
-		}
-		summary := strings.Join(changes, " and ")
-
-		var chosen []harness.Harness
-		for _, h := range visible {
-			if selected[h.ID] {
-				chosen = append(chosen, h)
-			}
 		}
 		notes, err := plan.LinkNotes(chosen, ctx)
 		if err != nil {
 			return ui.Review{}, false, err
 		}
 
+		var sections []string
+		if instructionsChange {
+			sections = append(sections, retitle(plan.RenderReconcilePlan(reconcilePlan, ctx), "Instructions plan:"))
+		}
+		if skillsChange {
+			sections = append(sections, retitle(plan.RenderSkillsReconcilePlan(skillsPlan, ctx), "Skills plan:"))
+		}
 		return ui.Review{
-			Text:    plan.RenderReconcilePlan(reconcilePlan, ctx),
-			Summary: fmt.Sprintf("Confirmation received; applying plan (%s).", summary),
-			Apply: func() error {
-				if err := plan.ApplyReconcile(reconcilePlan, ctx, p.Out, p.Err); err != nil {
-					return err
+			Text: strings.Join(sections, "\n\n"),
+			Apply: func(stdout, stderr io.Writer) error {
+				if instructionsChange {
+					if err := plan.ApplyReconcile(reconcilePlan, ctx, stdout, stderr); err != nil {
+						return err
+					}
 				}
-				printLinkNotes(notes, p.Err)
+				if skillsChange {
+					if err := plan.ApplySkills(skillsPlan, ctx, stdout, stderr); err != nil {
+						return err
+					}
+				}
+				printLinkNotes(notes, stderr)
 				return nil
 			},
 		}, true, nil
 	}
 }
 
-// skillsReconcileReview builds the review for a matrix selection.
-func skillsReconcileReview(matrix ui.SkillsMatrix, ctx harness.Context, p ui.Prompter) func(map[string]bool) (ui.Review, bool, error) {
-	return func(selected map[string]bool) (ui.Review, bool, error) {
-		cells := matrixPlanCells(matrix)
-		skillsPlan, err := plan.SkillReconcile(cells, selected)
-		if err != nil {
-			return ui.Review{}, false, err
+// hasRow reports whether the matrix has the given row.
+func hasRow(matrix ui.SkillsMatrix, row string) bool {
+	for _, r := range matrix.Skills {
+		if r == row {
+			return true
 		}
-		if len(skillsPlan.ToCreate) == 0 && len(skillsPlan.ToRemove) == 0 {
-			return ui.Review{}, false, nil
-		}
-
-		var changes []string
-		if len(skillsPlan.ToCreate) > 0 {
-			changes = append(changes, fmt.Sprintf("create %d symlink(s)", len(skillsPlan.ToCreate)))
-		}
-		if len(skillsPlan.ToRemove) > 0 {
-			changes = append(changes, fmt.Sprintf("remove %d managed symlink(s)", len(skillsPlan.ToRemove)))
-		}
-		summary := strings.Join(changes, " and ")
-
-		return ui.Review{
-			Text:    plan.RenderSkillsReconcilePlan(skillsPlan, ctx),
-			Summary: fmt.Sprintf("Confirmation received; applying plan (%s).", summary),
-			Apply: func() error {
-				return plan.ApplySkills(skillsPlan, ctx, p.Out, p.Err)
-			},
-		}, true, nil
 	}
+	return false
+}
+
+// retitle replaces a rendered plan's first line.
+func retitle(text, title string) string {
+	_, rest, _ := strings.Cut(text, "\n")
+	return title + "\n" + rest
 }
 
 // skillsFlowDispatch runs the parsed skills invocation.
-func skillsFlowDispatch(ctx harness.Context, p ui.Prompter, inv skillsInvocation) error {
+func skillsFlowDispatch(ctx harness.Context, p ui.Prompter, inv skillsInvocation, opts Options, cfg config.Config) error {
 	switch inv.mode {
 	case skillsModeManage:
+		if p.Interactive {
+			return launchFlowTUI(ctx, p, inv.showAll, opts, cfg, sourceFlags{}, ui.TabHarnesses)
+		}
 		return skillsFlow(ctx, p, inv.showAll)
 	case skillsModeList:
 		return skillsListFlow(ctx, p, inv.showAll)
@@ -562,10 +650,10 @@ func skillsFlowDispatch(ctx harness.Context, p ui.Prompter, inv skillsInvocation
 	return nil
 }
 
-// skillsFlow runs the skills matrix, as a full-screen selection when a terminal
-// is available and as a read-only table otherwise.
+// skillsFlow prints the read-only skills matrix and the notice that
+// selection needs a terminal.
 func skillsFlow(ctx harness.Context, p ui.Prompter, showAll bool) error {
-	matrix, visible, ok, err := loadSkillsMatrix(ctx, showAll)
+	matrix, ok, err := loadSkillsMatrix(ctx, showAll)
 	if err != nil {
 		return err
 	}
@@ -573,39 +661,17 @@ func skillsFlow(ctx harness.Context, p ui.Prompter, showAll bool) error {
 		printNoSkills(ctx, p.Out)
 		return nil
 	}
-
-	if !p.Interactive {
-		if err := printSkillsMatrix(p.Out, matrix, ctx); err != nil {
-			return err
-		}
-		fmt.Fprintln(p.Out, "Interactive selection needs a terminal; no changes made.")
-		fmt.Fprintln(p.Out, "Cancelled. No changes made.")
-		return nil
-	}
-
-	if len(visible) == 0 {
-		if err := printSkillsMatrix(p.Out, matrix, ctx); err != nil {
-			return err
-		}
-		fmt.Fprintln(p.Out, "No changes made.")
-		return nil
-	}
-
-	result, err := ui.RunWizard(ui.WizardFlow{
-		Ctx:          ctx,
-		Mode:         ui.ModeSkills,
-		Skills:       &matrix,
-		SkillsReview: skillsReconcileReview(matrix, ctx, p),
-	}, p.TTY)
-	if err != nil {
+	if err := printSkillsMatrix(p.Out, matrix, ctx); err != nil {
 		return err
 	}
-	return finishWizard(result, p.Out)
+	fmt.Fprintln(p.Out, "Interactive selection needs a terminal; no changes made.")
+	fmt.Fprintln(p.Out, "Cancelled. No changes made.")
+	return nil
 }
 
 // skillsListFlow prints the read-only skills matrix.
 func skillsListFlow(ctx harness.Context, p ui.Prompter, showAll bool) error {
-	matrix, _, ok, err := loadSkillsMatrix(ctx, showAll)
+	matrix, ok, err := loadSkillsMatrix(ctx, showAll)
 	if err != nil {
 		return err
 	}
@@ -616,26 +682,26 @@ func skillsListFlow(ctx harness.Context, p ui.Prompter, showAll bool) error {
 	return printSkillsMatrix(p.Out, matrix, ctx)
 }
 
-// loadSkillsMatrix discovers the shared skills, resolves the visible harnesses,
-// and classifies every cell. ok is false when there are no shared skills to
-// show; the caller owns the empty-state guidance.
-func loadSkillsMatrix(ctx harness.Context, showAll bool) (ui.SkillsMatrix, []harness.Harness, bool, error) {
-	skills, err := skill.Discover(ctx.SourceSkillsDir)
+// loadSkillsMatrix builds the matrix of installed skills over the visible
+// harnesses. ok is false when no skills are installed; the caller owns the
+// empty-state guidance.
+func loadSkillsMatrix(ctx harness.Context, showAll bool) (ui.SkillsMatrix, bool, error) {
+	installed, err := store.LoadInstalled(ctx.Store)
 	if err != nil {
-		return ui.SkillsMatrix{}, nil, false, err
+		return ui.SkillsMatrix{}, false, err
 	}
-	if len(skills) == 0 {
-		return ui.SkillsMatrix{}, nil, false, nil
+	if len(installed.Skills) == 0 {
+		return ui.SkillsMatrix{}, false, nil
 	}
 	visible, err := harness.VisibleSkills(ctx, showAll)
 	if err != nil {
-		return ui.SkillsMatrix{}, nil, false, err
+		return ui.SkillsMatrix{}, false, err
 	}
-	matrix, err := buildSkillsMatrix(ctx, skills, visible)
+	matrix, err := buildSkillsMatrix(ctx, false, installed.Skills, visible)
 	if err != nil {
-		return ui.SkillsMatrix{}, nil, false, err
+		return ui.SkillsMatrix{}, false, err
 	}
-	return matrix, visible, true, nil
+	return matrix, true, nil
 }
 
 // printSkillsMatrix writes the table and, when no harness is visible, the hint
@@ -652,11 +718,36 @@ func printSkillsMatrix(out io.Writer, matrix ui.SkillsMatrix, ctx harness.Contex
 	return nil
 }
 
-// skillsLinkFlow links one named skill into every supported harness.
+// installedSkill validates name and loads the installed items. found
+// reports whether a skill with that name is installed.
+func installedSkill(ctx harness.Context, name string) (s skill.Skill, installed store.Installed, found bool, err error) {
+	if err := skill.ValidateName(name); err != nil {
+		return skill.Skill{}, store.Installed{}, false, err
+	}
+	installed, err = store.LoadInstalled(ctx.Store)
+	if err != nil {
+		return skill.Skill{}, store.Installed{}, false, err
+	}
+	for _, s := range installed.Skills {
+		if s.Name == name {
+			return s, installed, true, nil
+		}
+	}
+	return skill.Skill{}, installed, false, nil
+}
+
+// skillsLinkFlow links one installed skill into every supported harness.
 func skillsLinkFlow(ctx harness.Context, p ui.Prompter, name string) error {
-	s, err := skill.Find(ctx.SourceSkillsDir, name)
+	s, installed, found, err := installedSkill(ctx, name)
 	if err != nil {
 		return err
+	}
+	if len(installed.Skills) == 0 {
+		printNoSkills(ctx, p.Out)
+		return nil
+	}
+	if !found {
+		return fmt.Errorf("skill not installed: %s", name)
 	}
 	cells := skillCells([]skill.Skill{s}, ctx.Harnesses, true)
 	skillsPlan, err := plan.SkillLinks(cells)
@@ -675,7 +766,6 @@ func skillsLinkFlow(ctx harness.Context, p ui.Prompter, name string) error {
 		fmt.Sprintf(`Type "yes" to create the %d symlink(s) listed above: `, len(skillsPlan.ToCreate)),
 		fmt.Sprintf("Confirmation received; creating %d symlink(s).", len(skillsPlan.ToCreate)),
 		"",
-		false,
 	)
 	if err != nil {
 		return err
@@ -686,13 +776,16 @@ func skillsLinkFlow(ctx harness.Context, p ui.Prompter, name string) error {
 	return plan.CreateSkillLinks(skillsPlan.ToCreate, ctx, p.Out, p.Err)
 }
 
-// skillsUnlinkFlow removes one named skill's managed links. The source need
-// not exist, and reserved names can still be cleaned up.
+// skillsUnlinkFlow removes one installed skill's managed links. Reserved
+// names can still be cleaned up.
 func skillsUnlinkFlow(ctx harness.Context, p ui.Prompter, name string) error {
-	if err := skill.ValidateName(name); err != nil {
+	s, _, found, err := installedSkill(ctx, name)
+	if err != nil {
 		return err
 	}
-	s := skill.Skill{Name: name, SourceDir: filepath.Join(ctx.SourceSkillsDir, name)}
+	if !found {
+		return fmt.Errorf("skill not installed: %s", name)
+	}
 	cells := skillCells([]skill.Skill{s}, ctx.Harnesses, false)
 	skillsPlan, err := plan.SkillUnlinks(cells)
 	if err != nil {
@@ -710,7 +803,6 @@ func skillsUnlinkFlow(ctx harness.Context, p ui.Prompter, name string) error {
 		fmt.Sprintf(`Type "yes" to remove the %d managed symlink(s) listed above: `, len(skillsPlan.ToRemove)),
 		fmt.Sprintf("Confirmation received; removing %d managed symlink(s).", len(skillsPlan.ToRemove)),
 		"removal requires interactive confirmation; no changes made",
-		false,
 	)
 	if err != nil {
 		return err
@@ -721,14 +813,42 @@ func skillsUnlinkFlow(ctx harness.Context, p ui.Prompter, name string) error {
 	return plan.RemoveManagedSkillLinks(skillsPlan.ToRemove, ctx, p.Out, p.Err)
 }
 
-// buildSkillsMatrix classifies every skill/harness cell and selects the
-// destinations that are already managed.
-func buildSkillsMatrix(ctx harness.Context, skills []skill.Skill, harnesses []harness.Harness) (ui.SkillsMatrix, error) {
+// buildSkillsMatrix classifies every item/harness cell and selects the
+// destinations that are already managed. With instructions set, the first
+// row is the instructions; a harness without an instructions target shows
+// that cell as unavailable.
+func buildSkillsMatrix(ctx harness.Context, instructions bool, skills []skill.Skill, harnesses []harness.Harness) (ui.SkillsMatrix, error) {
 	matrix := ui.SkillsMatrix{
-		Skills:    make([]string, 0, len(skills)),
+		Skills:    make([]string, 0, len(skills)+1),
 		Harnesses: harnesses,
 		Cells:     make(map[string]ui.MatrixCell),
 		Initial:   make(map[string]bool),
+	}
+	if instructions {
+		matrix.Skills = append(matrix.Skills, ui.InstructionsRow)
+		for _, h := range harnesses {
+			cell := ui.MatrixCell{
+				Skill:       ui.InstructionsRow,
+				HarnessID:   h.ID,
+				HarnessName: h.Name,
+				Source:      ctx.SourceFile,
+				Target:      h.Target,
+				State:       harness.Absent,
+			}
+			if h.HasInstructions() {
+				state, err := harness.TargetState(h.Target, ctx.SourceFile)
+				if err != nil {
+					return ui.SkillsMatrix{}, err
+				}
+				cell.State = state
+			} else {
+				cell.Unavailable = h.Name + " has no global instructions file."
+			}
+			matrix.Cells[cell.Key()] = cell
+			if cell.State == harness.Managed {
+				matrix.Initial[cell.Key()] = true
+			}
+		}
 	}
 	for _, s := range skills {
 		matrix.Skills = append(matrix.Skills, s.Name)
@@ -768,10 +888,14 @@ func managedSkillSelection(matrix ui.SkillsMatrix) map[string]bool {
 	return selected
 }
 
-// matrixPlanCells converts a matrix into plan cells in stable row-major order.
+// matrixPlanCells converts a matrix's skill rows into plan cells in stable
+// row-major order.
 func matrixPlanCells(matrix ui.SkillsMatrix) []plan.SkillCell {
 	cells := make([]plan.SkillCell, 0, len(matrix.Cells))
 	for _, skillName := range matrix.Skills {
+		if skillName == ui.InstructionsRow {
+			continue
+		}
 		for _, h := range matrix.Harnesses {
 			cell, ok := matrix.Cell(skillName, h.ID)
 			if !ok {
@@ -812,8 +936,8 @@ func skillCells(skills []skill.Skill, harnesses []harness.Harness, withAvailabil
 }
 
 func printNoSkills(ctx harness.Context, out io.Writer) {
-	fmt.Fprintf(out, "No shared skills found at %s.\n", harness.DisplayPath(ctx.SourceSkillsDir, ctx.Home))
-	fmt.Fprintln(out, "Add <skill-name>/SKILL.md (plus any supporting files), then rerun agent-links.")
+	fmt.Fprintf(out, "No skills installed in %s.\n", harness.DisplayPath(ctx.Store, ctx.Home))
+	fmt.Fprintln(out, "Download skills with agent-links catalog.")
 	fmt.Fprintln(out, "No changes made.")
 }
 

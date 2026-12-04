@@ -438,7 +438,7 @@ func TestRemoveManagedSkillLinksStopsOnFailure(t *testing.T) {
 
 func TestRenderSkillsPlans(t *testing.T) {
 	ctx := testContext(t)
-	root := ctx.SourceSkillsDir
+	root := filepath.Join(ctx.Store, "skills", "global")
 	h := skillTestHarness("one", filepath.Join(ctx.Home, ".agents", "skills"))
 	cell := skillCell(t, "alpha", h, root)
 

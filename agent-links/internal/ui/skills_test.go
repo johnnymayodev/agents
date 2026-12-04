@@ -2,10 +2,11 @@ package ui
 
 import (
 	"fmt"
-	"os"
+	"io"
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/help"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/johnnymayodev/agents/agent-links/internal/harness"
@@ -28,7 +29,7 @@ func testMatrix(t *testing.T) (*SkillsMatrix, harness.Context) {
 				Skill:       skill,
 				HarnessID:   h.ID,
 				HarnessName: h.Name,
-				Source:      ctx.SourceSkillsDir + "/" + skill,
+				Source:      ctx.Store + "/skills/global/" + skill,
 				Target:      h.SkillsDir + "/" + skill,
 				State:       harness.Absent,
 			}
@@ -44,140 +45,61 @@ func skillsReview(record *map[string]bool) func(map[string]bool) (Review, bool, 
 			*record = selection
 		}
 		return Review{
-			Text:    "Apply plan:\n  Create these symlinks",
-			Summary: "Confirmation received; applying plan (create 1 symlink(s)).",
-			Apply:   func() error { return nil },
+			Text:  "Apply plan:\n  Create these symlinks",
+			Apply: func(io.Writer, io.Writer) error { return nil },
 		}, true, nil
 	}
 }
 
-func newMatrixWizard(t *testing.T, matrix *SkillsMatrix, ctx harness.Context) *wizard {
+func newMatrixWizard(t *testing.T, matrix *SkillsMatrix, ctx harness.Context) *testWizard {
 	t.Helper()
-	return newWizard(WizardFlow{
-		Ctx:          ctx,
-		Mode:         ModeSkills,
-		Skills:       matrix,
-		SkillsReview: skillsReview(nil),
+	return wrapWizard(WizardFlow{
+		Ctx:    ctx,
+		Matrix: matrix,
+		Review: skillsReview(nil),
 	})
+}
+
+// testWizard drives a wizard the way the Harnesses tab does and reports
+// the end of a step as a quit, so tests can run it like a program.
+type testWizard struct{ *wizard }
+
+func wrapWizard(flow WizardFlow) *testWizard {
+	w := newWizard(flow)
+	w.extraLines = 1 // the wrapped help line
+	return &testWizard{w}
+}
+
+func (m *testWizard) Init() tea.Cmd { return nil }
+
+func (m *testWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		m.setDark(msg.IsDark())
+	case tea.WindowSizeMsg:
+		m.setSize(msg.Width, msg.Height)
+	case tea.KeyPressMsg:
+		m.handleKey(msg)
+		if m.cancelled || m.applied || m.noChanges || m.err != nil {
+			return m, tea.Quit
+		}
+	}
+	return m, nil
+}
+
+func (m *testWizard) View() tea.View {
+	pad, inner := cardLayout(m.width)
+	t := newTheme(m.dark)
+	subtitle, sections := m.content(t, inner)
+	var keys help.KeyMap = harnessKeys{}
+	if m.step == stepReview {
+		keys = reviewKeys{}
+	}
+	return tea.NewView(t.card(pad, inner, subtitle, sections, wrappedHelp(m.help, keys, inner)))
 }
 
 func keyRight() tea.KeyPressMsg  { return tea.KeyPressMsg{Code: tea.KeyRight} }
 func keyPgDown() tea.KeyPressMsg { return tea.KeyPressMsg{Code: tea.KeyPgDown} }
-
-func TestLaunchModeMenu(t *testing.T) {
-	ctx := testContext(t)
-
-	t.Run("instructions choice", func(t *testing.T) {
-		m := newWizard(WizardFlow{
-			Harnesses: testHarnesses(ctx),
-			Ctx:       ctx,
-			Launch:    true,
-			Review:    applyReview(nil),
-		})
-		if m.step != stepMode {
-			t.Fatalf("step = %v, want mode", m.step)
-		}
-		view := viewText(m)
-		for _, want := range []string{"What do you want to manage?", "Manage global instructions (AGENTS.global.md)", "Manage global skills (SKILL.md)", "Cancel"} {
-			if !strings.Contains(flatText(m), want) && !strings.Contains(view, want) {
-				t.Errorf("mode view missing %q:\n%s", want, view)
-			}
-		}
-		if _, cmd := m.Update(keyRune('1')); cmd != nil {
-			t.Fatal("choosing instructions should not quit")
-		}
-		if m.step != stepSelect || m.mode != ModeInstructions || !m.modeChosen {
-			t.Fatalf("step = %v, mode = %v, chosen = %v", m.step, m.mode, m.modeChosen)
-		}
-	})
-
-	t.Run("skills choice with a matrix", func(t *testing.T) {
-		matrix, _ := testMatrix(t)
-		m := newWizard(WizardFlow{Ctx: ctx, Launch: true, Skills: matrix, SkillsReview: skillsReview(nil)})
-		if _, cmd := m.Update(keyRune('2')); cmd != nil {
-			t.Fatal("choosing skills should not quit")
-		}
-		if m.step != stepMatrix || m.mode != ModeSkills || !m.modeChosen {
-			t.Fatalf("step = %v, mode = %v, chosen = %v", m.step, m.mode, m.modeChosen)
-		}
-	})
-
-	t.Run("skills choice without skills opens the recoverable empty matrix", func(t *testing.T) {
-		m := newWizard(WizardFlow{Ctx: ctx, Launch: true, Skills: &SkillsMatrix{}})
-		if _, cmd := m.Update(keyRune('2')); cmd != nil {
-			t.Fatal("choosing an empty skills mode should not quit")
-		}
-		if m.step != stepMatrix || !m.modeChosen || m.mode != ModeSkills {
-			t.Fatalf("step = %v, mode = %v, chosen = %v", m.step, m.mode, m.modeChosen)
-		}
-		if !strings.Contains(viewText(m), "(no shared skills found)") {
-			t.Errorf("empty matrix view is missing its placeholder:\n%s", viewText(m))
-		}
-		_, cmd := m.Update(keyEnter())
-		assertQuits(t, cmd)
-		result := m.result()
-		if !result.NoChanges || !result.ModeChosen || result.Mode != ModeSkills {
-			t.Fatalf("result = %+v, want skills no-changes", result)
-		}
-	})
-
-	t.Run("cancel", func(t *testing.T) {
-		m := newWizard(WizardFlow{Ctx: ctx, Launch: true})
-		_, cmd := m.Update(keyEsc())
-		assertQuits(t, cmd)
-		if result := m.result(); !result.Cancelled || result.ModeChosen {
-			t.Fatalf("result = %+v, want cancelled before a mode choice", result)
-		}
-	})
-
-	t.Run("a broken instructions source does not block skills", func(t *testing.T) {
-		want := os.ErrPermission
-		matrix, _ := testMatrix(t)
-		m := newWizard(WizardFlow{Ctx: ctx, Launch: true, InstructionsError: want, Skills: matrix, SkillsReview: skillsReview(nil)})
-		if _, cmd := m.Update(keyRune('2')); cmd != nil {
-			t.Fatal("choosing the healthy mode should not quit")
-		}
-		if m.step != stepMatrix || m.err != nil {
-			t.Fatalf("step = %v, err = %v; want the skills matrix", m.step, m.err)
-		}
-	})
-
-	t.Run("a broken skills source does not block instructions", func(t *testing.T) {
-		want := os.ErrPermission
-		m := newWizard(WizardFlow{
-			Ctx:         ctx,
-			Launch:      true,
-			Harnesses:   testHarnesses(ctx),
-			SkillsError: want,
-			Review:      applyReview(nil),
-		})
-		if _, cmd := m.Update(keyRune('1')); cmd != nil {
-			t.Fatal("choosing the healthy mode should not quit")
-		}
-		if m.step != stepSelect || m.err != nil {
-			t.Fatalf("step = %v, err = %v; want the instructions picker", m.step, m.err)
-		}
-	})
-
-	t.Run("choosing the broken mode shows a recoverable error", func(t *testing.T) {
-		want := os.ErrPermission
-		m := newWizard(WizardFlow{Ctx: ctx, Launch: true, SkillsError: want})
-		if _, cmd := m.Update(keyRune('2')); cmd != nil {
-			t.Fatal("a deferred preparation error should not quit")
-		}
-		if m.step != stepError || m.blocked != want || m.err != nil {
-			t.Fatalf("step = %v, blocked = %v, err = %v; want the error screen", m.step, m.blocked, m.err)
-		}
-		if !strings.Contains(viewText(m), "Cannot prepare that mode.") {
-			t.Errorf("error screen missing its subtitle:\n%s", viewText(m))
-		}
-		_, cmd := m.Update(keyCtrlC())
-		assertQuits(t, cmd)
-		if result := m.result(); !result.Cancelled || result.Applied || result.NoChanges {
-			t.Fatalf("result = %+v, want cancelled only", result)
-		}
-	})
-}
 
 func TestMatrixToggleIndependent(t *testing.T) {
 	matrix, ctx := testMatrix(t)
@@ -293,7 +215,7 @@ func TestMatrixScrollingReachesEveryCell(t *testing.T) {
 func TestMatrixReviewAndBack(t *testing.T) {
 	matrix, ctx := testMatrix(t)
 	var reviewed map[string]bool
-	m := newWizard(WizardFlow{Ctx: ctx, Mode: ModeSkills, Skills: matrix, SkillsReview: skillsReview(&reviewed)})
+	m := wrapWizard(WizardFlow{Ctx: ctx, Matrix: matrix, Review: skillsReview(&reviewed)})
 
 	m.Update(keySpace())
 	_, cmd := m.Update(keyEnter())
@@ -317,36 +239,8 @@ func TestMatrixReviewAndBack(t *testing.T) {
 
 	_, cmd = m.Update(keyEsc())
 	assertQuits(t, cmd)
-	if result := m.result(); !result.Cancelled {
-		t.Fatalf("result = %+v, want cancelled", result)
-	}
-}
-
-func TestLaunchMatrixEscReturnsToMode(t *testing.T) {
-	matrix, ctx := testMatrix(t)
-	m := newWizard(WizardFlow{Ctx: ctx, Launch: true, Skills: matrix, SkillsReview: skillsReview(nil)})
-	m.Update(keyRune('2'))
-	m.Update(keyDown())
-	m.Update(keyRight())
-	m.Update(keySpace()) // beta/beta
-
-	_, cmd := m.Update(keyEsc())
-	if cmd != nil || m.cancelled {
-		t.Fatalf("esc at launch matrix should return to the mode menu; cancelled = %v", m.cancelled)
-	}
-	if m.step != stepMode || m.modeChosen || m.blocked != nil {
-		t.Fatalf("step = %v, modeChosen = %v, blocked = %v", m.step, m.modeChosen, m.blocked)
-	}
-	if m.matrixRow != 1 || m.matrixCol != 1 {
-		t.Errorf("matrix cursor = (%d, %d), want (1, 1)", m.matrixRow, m.matrixCol)
-	}
-	if !m.MatrixSelection()[skill.CellKey("beta", "beta")] {
-		t.Error("matrix selection was lost on the way back")
-	}
-
-	m.Update(keyRune('2'))
-	if m.step != stepMatrix || m.matrixRow != 1 || m.matrixCol != 1 {
-		t.Fatalf("re-entered matrix step = %v, cursor = (%d, %d)", m.step, m.matrixRow, m.matrixCol)
+	if !m.cancelled {
+		t.Fatal("esc on the matrix did not cancel")
 	}
 }
 
@@ -356,12 +250,11 @@ func TestReviewScrolling(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		lines = append(lines, fmt.Sprintf("line %02d", i))
 	}
-	m := newWizard(WizardFlow{
+	m := wrapWizard(WizardFlow{
 		Ctx:    ctx,
-		Mode:   ModeSkills,
-		Skills: matrix,
-		SkillsReview: func(map[string]bool) (Review, bool, error) {
-			return Review{Text: strings.Join(lines, "\n"), Summary: "applied", Apply: func() error { return nil }}, true, nil
+		Matrix: matrix,
+		Review: func(map[string]bool) (Review, bool, error) {
+			return Review{Text: strings.Join(lines, "\n"), Apply: func(io.Writer, io.Writer) error { return nil }}, true, nil
 		},
 	})
 	m.Update(keySpace())
@@ -398,12 +291,11 @@ func TestReviewScrolling(t *testing.T) {
 
 func TestReviewLinesCacheInvalidates(t *testing.T) {
 	matrix, ctx := testMatrix(t)
-	m := newWizard(WizardFlow{
+	m := wrapWizard(WizardFlow{
 		Ctx:    ctx,
-		Mode:   ModeSkills,
-		Skills: matrix,
-		SkillsReview: func(map[string]bool) (Review, bool, error) {
-			return Review{Text: "first plan line\nsecond plan line", Summary: "applied", Apply: func() error { return nil }}, true, nil
+		Matrix: matrix,
+		Review: func(map[string]bool) (Review, bool, error) {
+			return Review{Text: "first plan line\nsecond plan line", Apply: func(io.Writer, io.Writer) error { return nil }}, true, nil
 		},
 	})
 	m.Update(keySpace())
@@ -444,12 +336,11 @@ func TestReviewLinesCacheInvalidates(t *testing.T) {
 
 func TestReviewScrollClamps(t *testing.T) {
 	matrix, ctx := testMatrix(t)
-	m := newWizard(WizardFlow{
+	m := wrapWizard(WizardFlow{
 		Ctx:    ctx,
-		Mode:   ModeSkills,
-		Skills: matrix,
-		SkillsReview: func(map[string]bool) (Review, bool, error) {
-			return Review{Text: "only one line", Summary: "applied", Apply: func() error { return nil }}, true, nil
+		Matrix: matrix,
+		Review: func(map[string]bool) (Review, bool, error) {
+			return Review{Text: "only one line", Apply: func(io.Writer, io.Writer) error { return nil }}, true, nil
 		},
 	})
 	m.Update(keySpace())
@@ -464,7 +355,7 @@ func TestMatrixHelp(t *testing.T) {
 	matrix, ctx := testMatrix(t)
 	m := newMatrixWizard(t, matrix, ctx)
 	short := viewText(m)
-	for _, want := range []string{"space toggle", "enter review", "esc cancel", "? more"} {
+	for _, want := range []string{"space toggle", "enter review", "q quit", "? more"} {
 		if !strings.Contains(short, want) {
 			t.Errorf("short help missing %q:\n%s", want, short)
 		}
@@ -495,7 +386,7 @@ func TestSkillsTable(t *testing.T) {
 		t.Fatalf("RenderSkillsTable: %v", err)
 	}
 	for _, want := range []string{
-		"Shared skills: " + ctx.SourceSkillsDir,
+		"Skills in " + harness.DisplayPath(ctx.Store, ctx.Home),
 		"alpha",
 		"beta",
 		"✓",
@@ -517,7 +408,7 @@ func TestSkillsTableEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderSkillsTable: %v", err)
 	}
-	if !strings.Contains(table, "(no shared skills)") || !strings.Contains(table, "Shared skills:") {
+	if !strings.Contains(table, "(no shared skills)") || !strings.Contains(table, "Skills in ~/.global-agents") {
 		t.Errorf("empty table = %q", table)
 	}
 }

@@ -2,34 +2,35 @@
 
 ## What this project is
 
-`agent-links` is a standalone Go CLI and full-screen TUI that symlinks one
-shared configuration directory into the global locations used by supported AI
-coding harnesses (Claude Code, Codex, Cursor, OpenCode, Pi, OMP, Grok, Hermes
-Agent, Muse Code, and Antigravity).
+`agent-links` is a standalone Go CLI and full-screen TUI. It downloads global
+instructions and skills from a source (a checkout of the monorepo, or a GitHub
+tarball of it) into a managed store, then symlinks the installed items into
+the global locations used by supported AI coding harnesses (Claude Code,
+Codex, Cursor, OpenCode, Pi, OMP, Grok, Hermes Agent, Muse Code, and
+Antigravity).
 
-The shared source lives under the user's home directory:
+The store defaults to `~/<harness.SourceDirName>` (`~/.global-agents`) and
+mirrors the monorepo root:
 
 ```text
-~/<harness.SourceDirName>/
-├── AGENTS.global.md                     (harness.SourceFileName)
-└── skills/global/<skill-name>/SKILL.md  (harness.SourceSkillsDirName)
+<store>/
+├── .agent-links.json               (store.ManifestName) what the tool installed
+├── AGENTS.global.md                (harness.SourceFileName)
+└── skills/<group>/<name>/SKILL.md
 ```
 
-`harness.SourceDirName` is currently `".global-agents"`, so normal installs use
-`~/.global-agents`. The layout mirrors the monorepo root so a checkout can be the
-source directory; the instructions file is deliberately not named `AGENTS.md`
-so agents working in that checkout don't load it. Only `skills/global/` is
-linked; sibling directories under `skills/` hold skills that are not installed
-globally. Links made by 0.5.x to the old `~/.global-agents/AGENTS.md` and
-`~/.global-agents/skills/<name>` are not recognized as managed (a deliberate
-clean break). Every path is resolved from the absolute `HOME` the CLI
-receives.
+The instructions file is deliberately not named `AGENTS.md`, so agents working
+in a checkout don't load it. Only items listed in the manifest are linked,
+from every group. A store without a manifest, such as a 0.5.x clone at
+`~/.global-agents`, shows nothing installed (a deliberate clean break; users
+set a new store path and download again). Every path is resolved from the
+absolute `HOME` the CLI receives.
 
 Each instructions file and each skill directory is linked individually. The
 tool never replaces a harness's whole configuration or skills directory, and it
 never overwrites an existing file, directory, or unrelated symlink.
 
-`README.md` is the user-facing source of truth for commands, the wizard, the
+`README.md` is the user-facing source of truth for commands, the tabs, the
 supported-harness table, exit codes, and installation. Keep it in sync with
 behavior changes; this file is the contributor/agent guide.
 
@@ -48,17 +49,23 @@ cmd/agent-links/main.go   calls cli.Run(os.Args[1:]) and exits with its code
 internal/cli              argument dispatch, every flow, exit-code wrapping
 internal/harness          environment/path resolution, harness definitions,
                           target-state classification, installation detection
-internal/skill            shared-skill discovery and name validation
+internal/skill            skill name validation and matrix cell keys
+internal/config           config file (store path, source repo) load and save
+internal/store            store manifest, item content hash, local-edit detection
+internal/catalog          source catalogs (local checkout or GitHub tarball)
 internal/plan             planning, applying, and rendering symlink mutations
-internal/ui               plain-text Prompter and Bubble Tea wizard/matrix
+internal/ui               plain-text Prompter and the Bubble Tea tabs (Catalog,
+                          Harnesses matrix, Settings)
 internal/runner           tests for run.sh (test-only package)
 internal/e2e              PTY tests for the built binary (test-only package)
 ```
 
 The flow is: `cli.Run` builds a `harness.Context` from `HOME` and the
 environment, dispatch selects a flow, the flow builds a plan in `internal/plan`,
-the user reviews it through `internal/ui`, and applying the plan performs
-exclusively `os.Symlink`/`os.Remove` operations on the planned destinations.
+the user reviews it through `internal/ui`, and applying a link plan performs
+only `os.Symlink`/`os.Remove` operations on the planned destinations. Store
+plans write only inside the store (plus the harness links of deleted items),
+and a store move also repoints harness symlinks and saves the config.
 
 `cli.Options` injects the environment lookup, working directory, streams, and
 interactive flag. Tests use `cli.RunWith` with `t.TempDir()` and never touch
@@ -67,13 +74,47 @@ the real home directory. Preserve that seam when adding commands.
 ### Harness resolution
 
 `harness.BuildContext` resolves every path once from `HOME` (which must be set
-to an absolute path) and these optional overrides:
+to an absolute path), the store path, and these optional overrides:
 
 - `CODEX_HOME` for Codex's instructions file (skills stay at `~/.agents/skills`)
 - `HERMES_HOME` for both Hermes targets
 - an absolute `XDG_CONFIG_HOME` for Muse Code (`<xdg>/muse`)
 - `PI_CONFIG_DIR`, `OMP_PROFILE`/`PI_PROFILE`, and `PI_CODING_AGENT_DIR` for
   OMP/Pi agent directories
+
+The store path comes from `store` in
+`${XDG_CONFIG_HOME:-~/.config}/agent-links/config.json` (absolute
+`XDG_CONFIG_HOME` only, like Muse Code). A missing file or an empty `store`
+means `~/<harness.SourceDirName>`; a missing `repo` means
+`config.DefaultRepo`. `cli.RunWith` loads the config after validating `HOME`,
+so a bad config is a runtime error (exit `1`). Only the Settings tab writes
+it; `--repo` is never saved.
+
+The source is, in order: `--source`, `--repo`, the checkout holding the
+running binary (`checkoutOf`: exactly `<checkout>/agent-links/bin/<name>`,
+with `AGENTS.global.md` and `skills/` at the checkout root), then the saved
+repo. `cli.Options.Executable` carries the binary path; `Run` fills it and
+tests set it.
+
+The store's `.agent-links.json` manifest (`internal/store`) lists the items the
+tool installed, with their source and a content hash. Hashes cover relative
+paths, file bytes, directories, and the executable bit, not other permission
+bits; a store item that no longer matches its recorded hash has local edits.
+
+`store.LoadInstalled` is the only way flows learn what to link: the
+instructions flag and every installed skill, sorted by name. An installed
+item missing from the store, or two installed skills with one name, is an
+error. `store.Unusable` reports a store that is a git clone or a symlink;
+Settings warns about it.
+
+`internal/catalog` lists `AGENTS.global.md` and every
+`skills/<group>/<name>` with a regular `SKILL.md` from a source, read through
+`fs.FS`: `LocalSource` for a checkout, or `FetchTarball` for one in-memory
+GitHub tarball from `codeload.github.com`. The tarball reader rejects unsafe
+names, entries outside the single top-level directory, and links or special
+files where they would be kept, and caps the stream, kept bytes, and file
+size. Skill names must be unique across groups; duplicates are unavailable.
+Tests serve crafted tarballs from `httptest`; no test uses the network.
 
 A harness counts as installed when its instructions target is already managed,
 one of its executables is on `PATH`, or one of its install directories exists.
@@ -99,26 +140,51 @@ Keep these invariants when changing plan or flow code:
   require the instructions file.
 - Instruction and skill actions are planned and reviewed separately, and the
   review text must come from the same plan object that `Apply` executes.
-- Skills are discovered from immediate child directories (or symlinks to
-  directories) containing a regular `SKILL.md`. Frontmatter is never parsed;
-  each harness validates its own metadata.
+- Skills come from the store manifest (`skills/<group>/<name>`), never from
+  scanning the store. Frontmatter is never parsed; each harness validates its
+  own metadata.
 - Claude reserves the skill names `synced` and the `anthropic-skills`
   namespace. New links with those names are unavailable for Claude only;
   existing managed links can still be selected for cleanup.
+- Store plans (`plan.Store`, `plan.ApplyStore`) only overwrite or delete
+  items listed in the store manifest. An install whose destination already
+  exists is adopted when its hash matches the source and otherwise left
+  untouched. Items are staged in `<store>/.tmp-<random>/`, hash-checked, and
+  renamed into place; the manifest is saved after each item. A failing item
+  is rolled back alone (old copy restored, removed links re-created); earlier
+  items stay done and later ones are not attempted.
+- A delete removes the item's managed links in every harness (installed or
+  not) before the item, reports other same-named destinations as untouched,
+  and then removes group directories left empty. Local edits are flagged in
+  the review, and the one confirmation covers them.
+- A store move (`plan.Move`, `plan.ApplyMove`) accepts only an absolute path
+  outside the current store that is missing or an empty directory. It renames
+  the store (copying and verifying the whole tree, symlinks included, across
+  filesystems), repoints every harness symlink into the old store (found in
+  each instructions target and each skills directory entry, managed or not),
+  then saves the config. Any failure undoes the earlier steps; a copied old
+  store is removed only after the save. When the store is a git clone or a
+  symlink, the plan only saves the new path and leaves the old store and its
+  links alone.
 - Exit `0` for success/cancellation/no-op, `1` for runtime or validation errors,
   and `2` for invalid commands or arguments. `run.sh` adds its own codes; see
   the README.
 
 ### Interactive versus plain text
 
-When stdin and stdout are both terminals, flows use the Bubble Tea wizard in
-`internal/ui/tui.go` and the skills matrix in `internal/ui/skills.go`. Otherwise
-they fall back to line prompts and read-only tables in
+When stdin and stdout are both terminals, bare `agent-links`, `catalog`, and
+`skills` run the tabbed program in `internal/ui/tabs.go`: the Catalog tab, the
+Harnesses tab (the item-by-harness matrix of `internal/ui/skills.go`, hosted
+through the `wizard` in `internal/ui/tui.go`), and the Settings tab in
+`internal/ui/settings.go`. `cli.tuiState` holds the context and config the
+tabs share; a Settings apply replaces them, and every tab is rebuilt after an
+apply. Otherwise flows fall back to line prompts and read-only tables in
 `internal/ui/plain.go`. `cli.Run` also opens `/dev/tty` as the TUI input to
 avoid the macOS shutdown stall; `RunWith` leaves it nil for tests.
 
 Removal always requires a terminal; without one, a non-empty removal plan is an
-error. `--list` and `skills --list` are read-only and scriptable.
+error. Store changes and Settings are terminal-only. `--list`,
+`skills --list`, and `catalog --list` are read-only and scriptable.
 
 ## Development
 
@@ -136,12 +202,13 @@ throwaway directory:
 
 ```sh
 tmp="$(mktemp -d)"
-mkdir -p "$tmp/.global-agents/skills/global"
-HOME="$tmp" go run ./cmd/agent-links --all
+HOME="$tmp" go run ./cmd/agent-links --all --source ..
 ```
 
-Use `--list`, `skills --list`, and non-interactive input to inspect behavior
-without applying changes. The code has no external runtime dependency.
+`--source ..` reads the catalog from this checkout, so nothing is downloaded.
+Use `--list`, `skills --list`, `catalog --list`, and non-interactive input to
+inspect behavior without applying changes. The code has no external runtime
+dependency.
 
 ## Testing
 
@@ -168,12 +235,16 @@ Test layers:
   `go test ./internal/cli -update` only when the output change is intentional
   and reviewed.
 - `internal/runner` — drives `run.sh` end to end with stub `curl`, `uname`, and
-  downloaded-asset executables. No network or release is required.
-- `internal/ui` — Bubble Tea model tests for navigation, selection, review,
-  setup, and cancellation.
+  downloaded-asset executables, including checkout mode with a committed
+  stub binary. No network or release is required. Fixtures run a copy of
+  `run.sh` outside the checkout, so the real `bin/` never changes the mode.
+- `internal/ui` — Bubble Tea model tests for the tabs: Catalog marks,
+  Harnesses matrix, Settings editing, review, reload, and cancellation.
 - `internal/e2e` — builds the binary and drives it through a real PTY (Python
   `pty.fork()` when available, otherwise `script(1)`; skips when neither
-  exists). Covers picker, setup, review, signals, and terminal restoration.
+  exists). Covers tab switching, downloads, linking, the store move, review,
+  signals, and terminal restoration. Wait on plain text markers: the raw
+  output has escape codes between styled words.
 
 Unit and model tests must stay hermetic: inject environment/streams through
 `cli.Options`, use `t.TempDir()`, and do not read or write the developer's real
@@ -206,6 +277,13 @@ its `version=`, verifies SHA-256, caches them under
 `${XDG_CACHE_HOME:-$HOME/.cache}/agent-links/v<version>/<target>/`, and runs
 the cached binary with the caller's arguments, cwd, environment, and umask.
 
+Run as a file with `bin/checksums.txt` beside it (`./agent-links/run.sh` in a
+checkout), it instead verifies `bin/agent-links-<target>` against that file
+and runs it with no network and no cache; a mismatch exits `1` without running
+it. A missing committed binary for this target falls back to the download
+with a warning. `run.sh` passes no `--source`: the committed binary finds its
+checkout itself, so commands that reject source flags keep working.
+
 ## Releases
 
 Releases are tag-driven. GitHub Actions runs `.github/workflows/release.yml` on
@@ -229,6 +307,12 @@ Release procedure:
 6. Wait for the Release workflow to finish and confirm the GitHub release
    contains all four `agent-links-<target>` binaries, their
    `checksums-<target>.txt` files, and the tagged `run.sh`.
+7. The `commit-binaries` job opens `chore(agent-links): commit vX.Y.Z
+   binaries`, which replaces `bin/` with the published binaries and one
+   `bin/checksums.txt`. It is opened with `GITHUB_TOKEN`, so CI does not run
+   on it: run the CI workflow on its branch by hand (Actions → CI → Run
+   workflow), then merge it. The repository must allow GitHub Actions to
+   create pull requests.
 
 The `validate` job runs the CI checks and enforces that the pushed tag is a
 semantic version matching `v` + `run.sh`'s `version=`, strictly newer than the
@@ -243,5 +327,7 @@ published as prereleases automatically; `v1.0.0` and later are normal releases.
 
 The bootstrap does not work for a new version until that version's release
 assets exist, so do not bump `run.sh` on `main` and leave the tag unpublished.
-Do not add generated binaries or checksum files to the repository; they are
-release artifacts only.
+Never add or edit files in `bin/` by hand; only the release PR changes them.
+CI's `committed-binaries` job checks that `bin/` holds exactly the four
+binaries, executable, matching `bin/checksums.txt` (it passes while `bin/`
+does not exist). `.gitattributes` marks them binary and generated.

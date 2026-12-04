@@ -127,7 +127,7 @@ func TestSkillsTableWideCharactersAlign(t *testing.T) {
 			Skill:       skill,
 			HarnessID:   h.ID,
 			HarnessName: h.Name,
-			Source:      filepath.Join(ctx.SourceSkillsDir, skill),
+			Source:      filepath.Join(ctx.Store, "skills", "global", skill),
 			Target:      filepath.Join(h.SkillsDir, skill),
 			State:       harness.Absent,
 		}

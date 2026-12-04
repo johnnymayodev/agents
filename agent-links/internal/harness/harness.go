@@ -12,20 +12,16 @@ import (
 	"syscall"
 )
 
-// SourceDirName is the directory under the user's home directory that holds the
-// shared instructions file and skills every harness links to. It is deliberately
-// outside every harness directory and outside the XDG config home.
+// SourceDirName is the default store: the directory under the user's home
+// directory that holds the shared instructions file and skills every harness
+// links to. It is deliberately outside every harness directory and outside the
+// XDG config home. The config file can point the store somewhere else.
 const SourceDirName = ".global-agents"
 
 // SourceFileName is the shared instructions file inside SourceDirName. It is
 // not named AGENTS.md so that agents working in a checkout of the source
 // repository do not load the global instructions as project instructions.
 const SourceFileName = "AGENTS.global.md"
-
-// SourceSkillsDirName is the shared skills directory, relative to
-// SourceDirName. Only these global skills are linked into harnesses; sibling
-// directories under skills/ hold skills that are not installed globally.
-var SourceSkillsDirName = filepath.Join("skills", "global")
 
 // Harness is one supported AI coding harness and where it reads its global
 // instructions and skills from.
@@ -39,15 +35,14 @@ type Harness struct {
 }
 
 // Context is the resolved environment shared by every command: the home
-// directory, the canonical shared instructions file and skills directory,
-// the Codex home (needed for the AGENTS.override.md note) and every supported
+// directory, the store and its instructions file, the Codex home (needed for the AGENTS.override.md note) and every supported
 // harness.
 type Context struct {
-	Home            string
-	SourceFile      string
-	SourceSkillsDir string
-	CodexHome       string
-	Harnesses       []Harness
+	Home       string
+	Store      string
+	SourceFile string
+	CodexHome  string
+	Harnesses  []Harness
 
 	path string // PATH captured when the context was built
 	cwd  string // working directory captured when the context was built
@@ -72,17 +67,44 @@ const (
 // variable and whether the variable is present at all.
 type LookupEnv func(key string) (string, bool)
 
-// BuildContext resolves every path from the given environment lookup and
-// working directory. Both are injected so tests never touch the real
-// environment or working directory.
-func BuildContext(lookup LookupEnv, cwd string) (Context, error) {
+// ResolveHome returns HOME from the environment lookup. It must be set to an
+// absolute path.
+func ResolveHome(lookup LookupEnv) (string, error) {
 	home, _ := lookup("HOME")
 	if home == "" {
-		return Context{}, errors.New("HOME must be set")
+		return "", errors.New("HOME must be set")
 	}
 	if !filepath.IsAbs(home) {
-		return Context{}, errors.New("HOME must be an absolute path")
+		return "", errors.New("HOME must be an absolute path")
 	}
+	return home, nil
+}
+
+// ConfigHome returns an absolute XDG_CONFIG_HOME, or ~/.config when it is
+// unset or relative.
+func ConfigHome(lookup LookupEnv, home string) string {
+	if xdg, ok := lookup("XDG_CONFIG_HOME"); ok && filepath.IsAbs(xdg) {
+		return filepath.Clean(xdg)
+	}
+	return filepath.Join(home, ".config")
+}
+
+// BuildContext resolves every path from the given environment lookup, working
+// directory, and store. Both lookup and cwd are injected so tests never touch
+// the real environment or working directory. An empty store means the default
+// ~/SourceDirName; any other store must be absolute.
+func BuildContext(lookup LookupEnv, cwd, store string) (Context, error) {
+	home, err := ResolveHome(lookup)
+	if err != nil {
+		return Context{}, err
+	}
+	if store == "" {
+		store = filepath.Join(home, SourceDirName)
+	}
+	if !filepath.IsAbs(store) {
+		return Context{}, fmt.Errorf("store must be an absolute path: %s", store)
+	}
+	store = filepath.Clean(store)
 
 	envOr := func(key, fallback string) string {
 		if value, _ := lookup(key); value != "" {
@@ -91,16 +113,10 @@ func BuildContext(lookup LookupEnv, cwd string) (Context, error) {
 		return fallback
 	}
 
-	sourceDir := filepath.Join(home, SourceDirName)
-	sourceFile := filepath.Join(sourceDir, SourceFileName)
-	sourceSkillsDir := filepath.Join(sourceDir, SourceSkillsDirName)
+	sourceFile := filepath.Join(store, SourceFileName)
 	codexHome := absoluteFrom(envOr("CODEX_HOME", filepath.Join(home, ".codex")), cwd)
 	hermesHome := absoluteFrom(envOr("HERMES_HOME", filepath.Join(home, ".hermes")), cwd)
-	configHome := filepath.Join(home, ".config")
-	if xdg, ok := lookup("XDG_CONFIG_HOME"); ok && filepath.IsAbs(xdg) {
-		configHome = filepath.Clean(xdg)
-	}
-	museHome := filepath.Join(configHome, "muse")
+	museHome := filepath.Join(ConfigHome(lookup, home), "muse")
 
 	ompConfigRoot := absoluteFrom(envOr("PI_CONFIG_DIR", ".omp"), home)
 
@@ -215,13 +231,13 @@ func BuildContext(lookup LookupEnv, cwd string) (Context, error) {
 
 	path, _ := lookup("PATH")
 	return Context{
-		Home:            home,
-		SourceFile:      sourceFile,
-		SourceSkillsDir: sourceSkillsDir,
-		CodexHome:       codexHome,
-		Harnesses:       harnesses,
-		path:            path,
-		cwd:             cwd,
+		Home:       home,
+		Store:      store,
+		SourceFile: sourceFile,
+		CodexHome:  codexHome,
+		Harnesses:  harnesses,
+		path:       path,
+		cwd:        cwd,
 	}, nil
 }
 
@@ -438,65 +454,23 @@ func Visible(ctx Context, showAll bool) ([]Harness, error) {
 	return visible, nil
 }
 
-// VisibleSkills returns the harnesses to show in the skills matrix. In
-// detected mode a harness counts as present when it is installed or when its
-// skills directory already holds a link managed by this tool.
+// VisibleSkills returns the harnesses to show in the skills matrix: all of
+// them when showAll is set, otherwise only the installed ones.
 func VisibleSkills(ctx Context, showAll bool) ([]Harness, error) {
 	if showAll {
 		return ctx.Harnesses, nil
 	}
 	var visible []Harness
 	for _, h := range ctx.Harnesses {
-		if h.SkillsDir == "" {
-			continue
-		}
 		installed, err := IsInstalled(h, ctx)
 		if err != nil {
 			return nil, err
-		}
-		if !installed {
-			installed, err = hasManagedSkillLink(h, ctx)
-			if err != nil {
-				return nil, err
-			}
 		}
 		if installed {
 			visible = append(visible, h)
 		}
 	}
 	return visible, nil
-}
-
-// hasManagedSkillLink reports whether h's skills directory contains a symlink
-// pointing at a skill directory under the canonical shared skills root.
-func hasManagedSkillLink(h Harness, ctx Context) (bool, error) {
-	if h.SkillsDir == "" {
-		return false, nil
-	}
-	entries, err := os.ReadDir(h.SkillsDir)
-	if err != nil {
-		if MissingPath(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	for _, entry := range entries {
-		if entry.Type()&fs.ModeSymlink == 0 {
-			continue
-		}
-		target := filepath.Join(h.SkillsDir, entry.Name())
-		managed, err := linkPointsAt(target, filepath.Join(ctx.SourceSkillsDir, entry.Name()))
-		if err != nil {
-			if MissingPath(err) {
-				continue
-			}
-			return false, err
-		}
-		if managed {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // SkillUnavailableReason reports why a harness cannot accept a skill name, or
