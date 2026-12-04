@@ -23,11 +23,6 @@ const SourceDirName = ".global-agents"
 // repository do not load the global instructions as project instructions.
 const SourceFileName = "AGENTS.global.md"
 
-// SourceSkillsDirName is the shared skills directory, relative to
-// SourceDirName. Only these global skills are linked into harnesses; sibling
-// directories under skills/ hold skills that are not installed globally.
-var SourceSkillsDirName = filepath.Join("skills", "global")
-
 // Harness is one supported AI coding harness and where it reads its global
 // instructions and skills from.
 type Harness struct {
@@ -40,16 +35,14 @@ type Harness struct {
 }
 
 // Context is the resolved environment shared by every command: the home
-// directory, the canonical shared instructions file and skills directory,
-// the Codex home (needed for the AGENTS.override.md note) and every supported
+// directory, the store and its instructions file, the Codex home (needed for the AGENTS.override.md note) and every supported
 // harness.
 type Context struct {
-	Home            string
-	Store           string
-	SourceFile      string
-	SourceSkillsDir string
-	CodexHome       string
-	Harnesses       []Harness
+	Home       string
+	Store      string
+	SourceFile string
+	CodexHome  string
+	Harnesses  []Harness
 
 	path string // PATH captured when the context was built
 	cwd  string // working directory captured when the context was built
@@ -121,7 +114,6 @@ func BuildContext(lookup LookupEnv, cwd, store string) (Context, error) {
 	}
 
 	sourceFile := filepath.Join(store, SourceFileName)
-	sourceSkillsDir := filepath.Join(store, SourceSkillsDirName)
 	codexHome := absoluteFrom(envOr("CODEX_HOME", filepath.Join(home, ".codex")), cwd)
 	hermesHome := absoluteFrom(envOr("HERMES_HOME", filepath.Join(home, ".hermes")), cwd)
 	museHome := filepath.Join(ConfigHome(lookup, home), "muse")
@@ -239,14 +231,13 @@ func BuildContext(lookup LookupEnv, cwd, store string) (Context, error) {
 
 	path, _ := lookup("PATH")
 	return Context{
-		Home:            home,
-		Store:           store,
-		SourceFile:      sourceFile,
-		SourceSkillsDir: sourceSkillsDir,
-		CodexHome:       codexHome,
-		Harnesses:       harnesses,
-		path:            path,
-		cwd:             cwd,
+		Home:       home,
+		Store:      store,
+		SourceFile: sourceFile,
+		CodexHome:  codexHome,
+		Harnesses:  harnesses,
+		path:       path,
+		cwd:        cwd,
 	}, nil
 }
 
@@ -463,65 +454,23 @@ func Visible(ctx Context, showAll bool) ([]Harness, error) {
 	return visible, nil
 }
 
-// VisibleSkills returns the harnesses to show in the skills matrix. In
-// detected mode a harness counts as present when it is installed or when its
-// skills directory already holds a link managed by this tool.
+// VisibleSkills returns the harnesses to show in the skills matrix: all of
+// them when showAll is set, otherwise only the installed ones.
 func VisibleSkills(ctx Context, showAll bool) ([]Harness, error) {
 	if showAll {
 		return ctx.Harnesses, nil
 	}
 	var visible []Harness
 	for _, h := range ctx.Harnesses {
-		if h.SkillsDir == "" {
-			continue
-		}
 		installed, err := IsInstalled(h, ctx)
 		if err != nil {
 			return nil, err
-		}
-		if !installed {
-			installed, err = hasManagedSkillLink(h, ctx)
-			if err != nil {
-				return nil, err
-			}
 		}
 		if installed {
 			visible = append(visible, h)
 		}
 	}
 	return visible, nil
-}
-
-// hasManagedSkillLink reports whether h's skills directory contains a symlink
-// pointing at a skill directory under the canonical shared skills root.
-func hasManagedSkillLink(h Harness, ctx Context) (bool, error) {
-	if h.SkillsDir == "" {
-		return false, nil
-	}
-	entries, err := os.ReadDir(h.SkillsDir)
-	if err != nil {
-		if MissingPath(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	for _, entry := range entries {
-		if entry.Type()&fs.ModeSymlink == 0 {
-			continue
-		}
-		target := filepath.Join(h.SkillsDir, entry.Name())
-		managed, err := linkPointsAt(target, filepath.Join(ctx.SourceSkillsDir, entry.Name()))
-		if err != nil {
-			if MissingPath(err) {
-				continue
-			}
-			return false, err
-		}
-		if managed {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // SkillUnavailableReason reports why a harness cannot accept a skill name, or

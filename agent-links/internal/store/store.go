@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/johnnymayodev/agents/agent-links/internal/config"
@@ -203,4 +204,47 @@ func HasLocalEdits(storeDir string, e Entry) (bool, error) {
 		return false, err
 	}
 	return hash != e.Hash, nil
+}
+
+// Installed is what the manifest records as installed.
+type Installed struct {
+	Instructions bool
+	// Skills are sorted by name.
+	Skills []skill.Skill
+}
+
+// LoadInstalled reads the installed items from the manifest in storeDir. An
+// installed item missing from the store, or two installed skills with the
+// same name, is an error: harness skill directories are flat.
+func LoadInstalled(storeDir string) (Installed, error) {
+	m, err := LoadManifest(storeDir)
+	if err != nil {
+		return Installed{}, err
+	}
+	var installed Installed
+	ids := make(map[string]string)
+	for _, e := range m.Items {
+		path, err := ItemPath(storeDir, e.ID)
+		if err != nil {
+			return Installed{}, err
+		}
+		if _, err := os.Lstat(path); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return Installed{}, fmt.Errorf("installed item is missing from the store: %s", e.ID)
+			}
+			return Installed{}, err
+		}
+		if e.ID == InstructionsID {
+			installed.Instructions = true
+			continue
+		}
+		name := filepath.Base(path)
+		if other, ok := ids[name]; ok {
+			return Installed{}, fmt.Errorf("two installed skills are named %q: %s and %s", name, other, e.ID)
+		}
+		ids[name] = e.ID
+		installed.Skills = append(installed.Skills, skill.Skill{Name: name, SourceDir: path})
+	}
+	sort.Slice(installed.Skills, func(i, j int) bool { return installed.Skills[i].Name < installed.Skills[j].Name })
+	return installed, nil
 }

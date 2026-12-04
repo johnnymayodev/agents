@@ -397,36 +397,30 @@ func TestHarnessesTab(t *testing.T) {
 	ctx := testContext(t)
 	matrix, _ := testMatrix(t)
 	flow := WizardFlow{
-		Ctx:       ctx,
-		Harnesses: testHarnesses(ctx),
+		Ctx:    ctx,
+		Matrix: matrix,
 		Review: func(selection map[string]bool) (Review, bool, error) {
 			if len(selection) == 0 {
 				return Review{}, false, nil
 			}
-			return applyReview(nil)(selection)
+			return skillsReview(nil)(selection)
 		},
-		Skills:       matrix,
-		SkillsReview: skillsReview(nil),
 	}
 	rec := &tabsRecorder{}
 	m := newTestTabs(t, rec, flow)
 	press(m, keyTab())
 	view := viewText(m)
-	if !strings.Contains(view, "Link your shared instructions into each harness.") || !strings.Contains(view, "v skills") {
+	if !strings.Contains(view, "Link your instructions and skills into each harness.") || strings.Contains(view, "v skills") {
 		t.Fatalf("harness view:\n%s", view)
 	}
 
-	press(m, keyRune('v'))
-	if m.harness.mode != ModeSkills || !strings.Contains(viewText(m), "v instructions") {
-		t.Fatalf("mode = %v after v:\n%s", m.harness.mode, viewText(m))
-	}
-	press(m, keyRune('v'), keySpace())
+	press(m, keySpace())
 	if !m.harness.pending() {
 		t.Fatal("toggle did not make a pending change")
 	}
 	press(m, keyRune('v'))
-	if m.harness.mode != ModeInstructions || !strings.Contains(flatText(m), statusBlocked) {
-		t.Fatalf("v with pending: mode = %v:\n%s", m.harness.mode, viewText(m))
+	if !m.harness.pending() || m.harness.step != stepMatrix {
+		t.Fatal("v is no longer a key on the Harnesses tab")
 	}
 	press(m, keyRune('r'))
 	if m.harness.pending() {
@@ -452,32 +446,33 @@ func TestHarnessesTab(t *testing.T) {
 		t.Fatalf("screen = %v, outputs = %v", m.screen, m.outputs)
 	}
 	press(m, keyRune('x'))
-	if rec.harnessCalls != calls+1 || m.harness.mode != ModeInstructions || m.harness.step != stepSelect {
-		t.Fatalf("reload: calls %d→%d, mode = %v, step = %v", calls, rec.harnessCalls, m.harness.mode, m.harness.step)
+	if rec.harnessCalls != calls+1 || m.harness.step != stepMatrix {
+		t.Fatalf("reload: calls %d→%d, step = %v", calls, rec.harnessCalls, m.harness.step)
 	}
 }
 
-func TestHarnessesTabMissingAndBroken(t *testing.T) {
-	ctx := testContext(t)
+func TestHarnessesTabStart(t *testing.T) {
+	flow := TabsFlow{Harnesses: func() WizardFlow { return WizardFlow{Ctx: testContext(t)} }, Start: TabHarnesses}
+	m := newTabs(flow)
+	if m.tab != TabHarnesses || !strings.Contains(viewText(m), "Catalog  [Harnesses]") {
+		t.Fatalf("tab = %v, want Harnesses first:\n%s", m.tab, viewText(m))
+	}
+}
+
+func TestHarnessesTabBroken(t *testing.T) {
 	m := newTestTabs(t, &tabsRecorder{}, WizardFlow{
-		Ctx:                 ctx,
-		Harnesses:           testHarnesses(ctx),
-		InstructionsMissing: true,
-		SkillsError:         errors.New("skills dir unreadable"),
+		Ctx:   testContext(t),
+		Error: errors.New("store manifest is broken"),
 	})
 	press(m, keyTab())
-	if !strings.Contains(flatText(m), "AGENTS.global.md is not in the store. Download it in the Catalog tab.") {
-		t.Fatalf("missing view:\n%s", viewText(m))
-	}
-	press(m, keySpace(), keyEnter())
-	if m.harness.step != stepSelect || !strings.Contains(flatText(m), "No changes to review.") {
-		t.Fatalf("enter on the hint: step = %v:\n%s", m.harness.step, viewText(m))
-	}
-
-	press(m, keyRune('v'))
 	view := flatText(m)
-	if !strings.Contains(view, "Cannot prepare this view.") || !strings.Contains(view, "error: skills dir unreadable") || !strings.Contains(view, "Press v for the other view.") {
+	if !strings.Contains(view, "Cannot prepare this view.") || !strings.Contains(view, "error: store manifest is broken") {
 		t.Fatalf("error view:\n%s", viewText(m))
 	}
+	press(m, keyRune('1'))
+	if m.tab != TabCatalog {
+		t.Fatal("the error view blocked switching tabs")
+	}
+	press(m, keyRune('2'))
 	assertQuits(t, press(m, keyEsc()))
 }

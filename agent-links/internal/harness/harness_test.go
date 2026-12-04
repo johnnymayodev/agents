@@ -622,9 +622,6 @@ func TestBuildContextStore(t *testing.T) {
 	if ctx.SourceFile != "/srv/agents/AGENTS.global.md" {
 		t.Errorf("SourceFile = %q", ctx.SourceFile)
 	}
-	if ctx.SourceSkillsDir != "/srv/agents/skills/global" {
-		t.Errorf("SourceSkillsDir = %q", ctx.SourceSkillsDir)
-	}
 
 	if _, err := BuildContext(env, "/work", "relative"); err == nil || err.Error() != "store must be an absolute path: relative" {
 		t.Errorf("relative store error = %v", err)

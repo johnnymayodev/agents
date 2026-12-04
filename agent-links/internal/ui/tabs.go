@@ -15,7 +15,7 @@ import (
 
 // The tabbed program behind bare agent-links: a Catalog tab that downloads,
 // updates, and deletes store items, and a Harnesses tab that hosts the
-// instructions picker and skills matrix. Every reviewed plan is applied inside
+// item-by-harness matrix. Every reviewed plan is applied inside
 // the program, which then shows the result and returns to the refreshed tab.
 
 // Tab identifies one tab; the order is the tab bar's order.
@@ -78,6 +78,8 @@ type TabsFlow struct {
 	// Harnesses builds the Harnesses tab. It runs at start and after every
 	// apply, so the tab always shows the current links.
 	Harnesses func() WizardFlow
+	// Start is the tab shown first.
+	Start Tab
 }
 
 // TabsResult is what the program applied, for the caller to print after it
@@ -109,8 +111,6 @@ var (
 	keyReset     = key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "reset"))
 	keyUpdate    = key.NewBinding(key.WithKeys("u"), key.WithHelp("u", "update"))
 	keyUpdateAll = key.NewBinding(key.WithKeys("U"), key.WithHelp("U", "update all"))
-	keyViewSkill = key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "skills"))
-	keyViewInstr = key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "instructions"))
 	keyAnyBack   = key.NewBinding(key.WithKeys("any"), key.WithHelp("any key", "back"))
 )
 
@@ -130,30 +130,18 @@ func (catalogKeys) FullHelp() [][]key.Binding {
 	}
 }
 
-// harnessKeys is the Harnesses tab's help layout; skills marks the matrix
-// view.
-type harnessKeys struct{ skills bool }
+// harnessKeys is the Harnesses tab's help layout.
+type harnessKeys struct{}
 
-func (k harnessKeys) view() key.Binding {
-	if k.skills {
-		return keyViewInstr
-	}
-	return keyViewSkill
+func (harnessKeys) ShortHelp() []key.Binding {
+	return []key.Binding{keyMove, keyMoveCells, keyToggle, keyReview, keyTabNext, keyQuitTabs, keyHelp}
 }
 
-func (k harnessKeys) ShortHelp() []key.Binding {
-	return []key.Binding{keyMove, keyToggle, keyReview, k.view(), keyTabNext, keyQuitTabs, keyHelp}
-}
-
-func (k harnessKeys) FullHelp() [][]key.Binding {
-	move := []key.Binding{keyMove}
-	if k.skills {
-		move = append(move, keyMoveCells)
-	}
+func (harnessKeys) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
-		move,
+		{keyMove, keyMoveCells},
 		{keyToggle, keyAll, keyNone},
-		{keyReview, keyReset, k.view()},
+		{keyReview, keyReset},
 		{keyTabNext, keyTabPrev, keyTabJump},
 		{keyQuitTabs, keyHelp},
 	}
@@ -237,6 +225,7 @@ type tabsModel struct {
 func newTabs(flow TabsFlow) *tabsModel {
 	m := &tabsModel{
 		flow:    flow,
+		tab:     flow.Start,
 		help:    help.New(),
 		dark:    true,
 		width:   80,
@@ -246,18 +235,17 @@ func newTabs(flow TabsFlow) *tabsModel {
 		entries: flow.Entries,
 		marks:   make(map[string]mark),
 	}
-	m.harness = m.newHarness(ModeInstructions)
+	m.harness = m.newHarness()
 	applyHelpStyles(&m.help, m.dark)
 	return m
 }
 
-// newHarness builds the Harnesses tab from fresh data, on the given view.
-func (m *tabsModel) newHarness(mode Mode) *wizard {
+// newHarness builds the Harnesses tab from fresh data.
+func (m *tabsModel) newHarness() *wizard {
 	flow := WizardFlow{}
 	if m.flow.Harnesses != nil {
 		flow = m.flow.Harnesses()
 	}
-	flow.Mode = mode
 	w := newWizard(flow)
 	w.extraLines = 3 // the tab bar, the status line, and a wrapped help line
 	w.setDark(m.dark)
@@ -501,21 +489,10 @@ func (m *tabsModel) updateHarness(msg tea.KeyPressMsg, armed, atTop bool) (tea.M
 		case key.Matches(msg, keyReset):
 			w.resetSelections()
 			return m, nil
-		case msg.String() == "v":
-			if w.pending() {
-				m.status = statusBlocked
-				return m, nil
-			}
-			if w.mode == ModeSkills {
-				w.showView(ModeInstructions)
-			} else {
-				w.showView(ModeSkills)
-			}
-			return m, nil
 		}
 	}
 
-	_, cmd := w.handleKey(msg)
+	w.handleKey(msg)
 	switch {
 	case w.err != nil:
 		m.err = w.err
@@ -532,7 +509,7 @@ func (m *tabsModel) updateHarness(msg tea.KeyPressMsg, armed, atTop bool) (tea.M
 		w.cancelled = false
 		return m.requestQuit(armed)
 	}
-	return m, cmd
+	return m, nil
 }
 
 // apply runs a reviewed plan and shows its output.
@@ -569,11 +546,7 @@ func (m *tabsModel) reload() {
 	}
 
 	old := m.harness
-	m.harness = m.newHarness(old.mode)
-	m.harness.cursor = old.cursor
-	if m.harness.cursor >= len(m.harness.flow.Harnesses) {
-		m.harness.cursor = 0
-	}
+	m.harness = m.newHarness()
 	m.harness.matrixRow, m.harness.matrixCol = old.matrixRow, old.matrixCol
 	m.harness.help.ShowAll = old.help.ShowAll
 }
@@ -612,7 +585,7 @@ func (m *tabsModel) View() tea.View {
 	default:
 		subtitle, sections = m.harness.content(t, inner)
 		hm = m.harness.help
-		keys = harnessKeys{skills: m.harness.mode == ModeSkills}
+		keys = harnessKeys{}
 		if m.harness.step == stepReview {
 			keys = reviewKeys{}
 		}

@@ -1,6 +1,6 @@
 // Package e2e_test drives the built agent-links binary through a real
-// pseudo-terminal, covering the interactive Bubble Tea paths: the picker,
-// the plan confirmation, and the source-file setup flow.
+// pseudo-terminal, covering the interactive Bubble Tea paths: the Catalog and
+// Harnesses tabs and the plan confirmation.
 //
 // The primary driver is python3's pty.fork(): it feeds keys only after waiting
 // for on-screen markers, so it also covers progress through the flows. When
@@ -22,6 +22,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/johnnymayodev/agents/agent-links/internal/store"
 )
 
 var binaryPath string
@@ -464,8 +466,30 @@ func skillsRoot(home string) string {
 	return filepath.Join(home, ".global-agents", "skills", "global")
 }
 
-// writeSkill creates a canonical skill directory with SKILL.md and one
-// supporting file, returning the skill directory.
+// install lists items already in the store in its manifest.
+func install(t *testing.T, home, id string) {
+	t.Helper()
+	dir := filepath.Join(home, ".global-agents")
+	m, err := store.LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := store.ItemPath(dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := store.Hash(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Items = append(m.Items, store.Entry{ID: id, Source: "local:/src", Hash: hash})
+	if err := store.SaveManifest(dir, m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeSkill installs a skill with SKILL.md and one supporting file,
+// returning the skill directory.
 func writeSkill(t *testing.T, home, name string) string {
 	t.Helper()
 	dir := filepath.Join(skillsRoot(home), name)
@@ -478,9 +502,11 @@ func writeSkill(t *testing.T, home, name string) string {
 	if err := os.WriteFile(filepath.Join(dir, "scripts", "run.sh"), []byte("#!/bin/sh\necho "+name+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	install(t, home, "skills/global/"+name)
 	return dir
 }
 
+// writeSource installs the instructions and returns their path.
 func writeSource(t *testing.T, home string) string {
 	t.Helper()
 	source := sourceFilePath(home)
@@ -490,6 +516,7 @@ func writeSource(t *testing.T, home string) string {
 	if err := os.WriteFile(source, []byte("# Shared instructions\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	install(t, home, store.InstructionsID)
 	return source
 }
 
@@ -525,8 +552,12 @@ func allTargets(home string) []string {
 
 // --- tests -------------------------------------------------------------
 
-// catalogSubtitle marks the Catalog tab, where bare agent-links starts.
-const catalogSubtitle = "Download, update, or delete items in your store."
+// catalogSubtitle marks the Catalog tab, where bare agent-links starts, and
+// harnessSubtitle the Harnesses tab.
+const (
+	catalogSubtitle = "Download, update, or delete items in your store."
+	harnessSubtitle = "Link your instructions and skills into each harness."
+)
 
 // checkout creates an empty agents checkout for --source, so launches never
 // download anything.
@@ -548,10 +579,10 @@ func TestHarnessesInstructionsApply(t *testing.T) {
 		args: []string{"--all", "--source", checkout(t, home)},
 		steps: []tuiStep{
 			{wait: catalogSubtitle, send: "2"},
-			{wait: "Link your shared instructions into each harness.", send: " \r"},
+			{wait: harnessSubtitle, send: " \r"},
 			{wait: "Apply this plan?", send: "\r"},
 			{wait: "Applied.", send: "x"},
-			{wait: "Link your shared instructions into each harness.", send: "q"},
+			{wait: harnessSubtitle, send: "q"},
 		},
 	})
 
@@ -559,8 +590,8 @@ func TestHarnessesInstructionsApply(t *testing.T) {
 		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
 	}
 	result.assertContains(t,
-		"Link your shared instructions into each harness.",
-		"Apply plan:",
+		harnessSubtitle,
+		"Instructions plan:",
 		"Apply this plan?",
 		"created symlink ~/.claude/CLAUDE.md",
 	)
@@ -614,11 +645,9 @@ func TestTabSwitching(t *testing.T) {
 		args: []string{"--all", "--source", checkout(t, home)},
 		steps: []tuiStep{
 			{wait: catalogSubtitle, send: "\t"},
-			{wait: "Link your shared instructions into each harness.", send: "v"},
-			// The renderer redraws only the changed end of the subtitle.
-			{wait: "skills into each harness.", send: "\x1b[Z"},
+			{wait: harnessSubtitle, send: "\x1b[Z"},
 			{wait: catalogSubtitle, send: "2"},
-			{wait: "Link your shared skills into each harness.", send: "1"},
+			{wait: harnessSubtitle, send: "1"},
 			{wait: catalogSubtitle, send: "q"},
 		},
 	})
@@ -637,7 +666,7 @@ func TestReviewCtrlCAsksBeforeQuitting(t *testing.T) {
 		args: []string{"--all", "--source", checkout(t, home)},
 		steps: []tuiStep{
 			{wait: catalogSubtitle, send: "2"},
-			{wait: "Link your shared instructions into each harness.", send: " \r"},
+			{wait: harnessSubtitle, send: " \r"},
 			{wait: "Apply this plan?", send: "\x03"},
 			{wait: "Press q again to quit.", send: "\x03"},
 		},
@@ -646,7 +675,7 @@ func TestReviewCtrlCAsksBeforeQuitting(t *testing.T) {
 	if result.exitCode != 0 {
 		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
 	}
-	result.assertContains(t, "Apply plan:", "Unapplied changes. Press q again to quit.", "No changes made.")
+	result.assertContains(t, "Instructions plan:", "Unapplied changes. Press q again to quit.", "No changes made.")
 	target := filepath.Join(home, ".claude", "CLAUDE.md")
 	if _, err := os.Lstat(target); err == nil {
 		t.Errorf("%s exists after quitting at the review", target)
@@ -655,6 +684,11 @@ func TestReviewCtrlCAsksBeforeQuitting(t *testing.T) {
 
 func TestInstructionsMissingPointsToCatalog(t *testing.T) {
 	home := t.TempDir()
+	writeSkill(t, home, "alpha")
+	// A hand-made instructions file in the store is not installed.
+	if err := os.WriteFile(sourceFilePath(home), []byte("# mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	result := runTUI(t, tuiSpec{
 		home: home,
@@ -667,11 +701,7 @@ func TestInstructionsMissingPointsToCatalog(t *testing.T) {
 	if result.exitCode != 0 {
 		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
 	}
-	result.assertContains(t, "Download it in the Catalog", "No changes made.")
-	result.assertNotContains(t, "Create a blank AGENTS.global.md")
-	if _, err := os.Lstat(sourceFilePath(home)); err == nil {
-		t.Error("the instructions file was created")
-	}
+	result.assertContains(t, "Download it in the Catalog", "alpha", "No changes made.")
 }
 
 func TestSkillsLaunchLinkTwoCellsThenRemoveOne(t *testing.T) {
@@ -693,21 +723,19 @@ func TestSkillsLaunchLinkTwoCellsThenRemoveOne(t *testing.T) {
 		args: []string{"--all", "--source", checkout(t, home)},
 		steps: []tuiStep{
 			{wait: catalogSubtitle, send: "2"},
-			{wait: "AGENTS.global.md is not in the store.", send: "v"},
-			// alpha/claude, then beta/codex, then review. The renderer
-			// redraws only the changed end of the subtitle.
-			{wait: "skills into each harness.", send: " jl \r"},
+			// alpha/claude, then beta/codex, then review.
+			{wait: "AGENTS.global.md is not in the store.", send: " jl \r"},
 			{wait: "Apply this plan?", send: "\r"},
 			{wait: "Applied.", send: "x"},
-			{wait: "Link your shared skills into each harness.", send: "q"},
+			{wait: harnessSubtitle, send: "q"},
 		},
 	})
 	if result.exitCode != 0 {
 		t.Errorf("first run exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
 	}
 	result.assertContains(t,
-		"Link your shared skills into each harness.",
-		"Apply plan:",
+		harnessSubtitle,
+		"Skills plan:",
 		"created symlink ~/.claude/skills/alpha",
 		"created symlink ~/.agents/skills/beta",
 	)
@@ -745,17 +773,20 @@ func TestSkillsLaunchLinkTwoCellsThenRemoveOne(t *testing.T) {
 		home: home,
 		args: []string{"skills", "--all"},
 		steps: []tuiStep{
-			// The matrix starts with both managed cells selected; deselect
-			// alpha/claude only, then review.
-			{wait: "Link your shared skills into each harness.", send: " \r"},
+			// skills opens on the Harnesses tab. The matrix starts with
+			// both managed cells selected; deselect alpha/claude only,
+			// then review.
+			{wait: harnessSubtitle, send: " \r"},
 			{wait: "Apply this plan?", send: "\r"},
+			{wait: "Applied.", send: "x"},
+			{wait: harnessSubtitle, send: "q"},
 		},
 	})
 	if second.exitCode != 0 {
 		t.Errorf("second run exit code = %d, want 0\n--- output ---\n%s", second.exitCode, second.output)
 	}
 	second.assertContains(t,
-		"remove 1 managed symlink(s)",
+		"Skills plan:",
 		"removed managed symlink ~/.claude/skills/alpha",
 	)
 	if second.cookedChecked && !second.cookedAfter {
@@ -776,34 +807,20 @@ func TestSkillsLaunchLinkTwoCellsThenRemoveOne(t *testing.T) {
 	}
 }
 
-func TestSetupBlankThenLinkConfirm(t *testing.T) {
+func TestLinkConfirm(t *testing.T) {
 	home := t.TempDir()
-	source := sourceFilePath(home)
+	source := writeSource(t, home)
 
 	result := runTUI(t, tuiSpec{
-		home: home,
-		args: []string{"link"},
-		steps: []tuiStep{
-			{wait: "Create a blank AGENTS.global.md", send: "2"},
-			{wait: "Link plan:", send: "\r"},
-		},
+		home:  home,
+		args:  []string{"link"},
+		steps: []tuiStep{{wait: "Link plan:", send: "\r"}},
 	})
 
 	if result.exitCode != 0 {
 		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
 	}
-	result.assertContains(t,
-		"Create a blank AGENTS.global.md",
-		fmt.Sprintf("Created blank instructions file: %s", source),
-		"Link plan:",
-		"Apply this plan?",
-		"Confirmation received; creating 9 symlink(s).",
-	)
-
-	contents, err := os.ReadFile(source)
-	if err != nil || len(contents) != 0 {
-		t.Fatalf("source contents = %q, %v; want empty", contents, err)
-	}
+	result.assertContains(t, "Link plan:", "Apply this plan?", "Confirmation received; creating 9 symlink(s).")
 	for _, target := range allTargets(home) {
 		link, err := os.Readlink(target)
 		if err != nil || link != source {
@@ -812,195 +829,87 @@ func TestSetupBlankThenLinkConfirm(t *testing.T) {
 	}
 }
 
-func TestSetupCopy(t *testing.T) {
-	home := t.TempDir()
-	source := sourceFilePath(home)
-	selected := filepath.Join(home, "notes", "AGENTS.md")
-	if err := os.MkdirAll(filepath.Dir(selected), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(selected, []byte("# Existing\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	result := runTUI(t, tuiSpec{
-		home: home,
-		args: []string{"link"},
-		steps: []tuiStep{
-			{wait: "Copy an existing instructions file", send: "1"},
-			{wait: "Path to the existing instructions file", send: selected},
-			{wait: "✓ file exists", send: "\r"},
-			{wait: "Link plan:", send: "\x1b"},
-		},
-	})
-
-	if result.exitCode != 0 {
-		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
-	}
-	result.assertContains(t,
-		"Copy an existing instructions file",
-		"Path to the existing instructions file",
-		"✓ file exists",
-		fmt.Sprintf("Created %s from %s", source, selected),
-		"Link plan:",
-		"Cancelled. No links were changed.",
-	)
-	result.assertNotContains(t, "Cancelled. No changes made.")
-
-	contents, err := os.ReadFile(source)
-	if err != nil || string(contents) != "# Existing\n" {
-		t.Fatalf("source contents = %q, %v", contents, err)
-	}
-}
-
-func TestBrokenInstructionsViewIsRecoverable(t *testing.T) {
-	requirePython(t)
-	home := t.TempDir()
-	alpha := writeSkill(t, home, "alpha")
-	// A directory at the canonical instructions path breaks only that view.
-	if err := os.MkdirAll(sourceFilePath(home), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	result := runTUI(t, tuiSpec{
-		home: home,
-		args: []string{"--all", "--source", checkout(t, home)},
-		steps: []tuiStep{
-			{wait: catalogSubtitle, send: "2"},
-			{wait: "Press v for the other view.", send: "v"},
-			{wait: "Link your shared skills into each harness.", send: " \r"},
-			{wait: "Apply this plan?", send: "\r"},
-			{wait: "Applied.", send: "x"},
-			{wait: "Link your shared skills into each harness.", send: "q"},
-		},
-	})
-	if result.exitCode != 0 {
-		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
-	}
-	result.assertContains(t,
-		"Cannot prepare this view.",
-		"canonical instructions path is",
-		"created symlink ~/.claude/skills/alpha",
-	)
-	if link, err := os.Readlink(filepath.Join(home, ".claude", "skills", "alpha")); err != nil || link != alpha {
-		t.Errorf("skill link = %q, %v; want %s", link, err, alpha)
-	}
-}
-
-func TestBrokenSkillsViewIsRecoverable(t *testing.T) {
-	requirePython(t)
-	home := t.TempDir()
-	source := writeSource(t, home)
-	// A file at the skills root breaks only that view.
-	if err := os.MkdirAll(filepath.Dir(skillsRoot(home)), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(skillsRoot(home), []byte("not a directory\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	result := runTUI(t, tuiSpec{
-		home: home,
-		args: []string{"--all", "--source", checkout(t, home)},
-		steps: []tuiStep{
-			{wait: catalogSubtitle, send: "2"},
-			{wait: "Link your shared instructions into each harness.", send: "v"},
-			{wait: "Press v for the other view.", send: "v"},
-			{wait: "Link your shared instructions into each harness.", send: " \r"},
-			{wait: "Apply this plan?", send: "\r"},
-			{wait: "Applied.", send: "x"},
-			{wait: "Link your shared instructions into each harness.", send: "q"},
-		},
-	})
-	if result.exitCode != 0 {
-		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
-	}
-	result.assertContains(t,
-		"Cannot prepare this view.",
-		"shared skills path is",
-		"created symlink ~/.claude/CLAUDE.md",
-	)
-	if link, err := os.Readlink(filepath.Join(home, ".claude", "CLAUDE.md")); err != nil || link != source {
-		t.Errorf("instructions link = %q, %v; want %s", link, err, source)
-	}
-}
-
-func TestEmptySkillsViewIsRecoverable(t *testing.T) {
-	requirePython(t)
+func TestLinkCancel(t *testing.T) {
 	home := t.TempDir()
 	writeSource(t, home)
 
 	result := runTUI(t, tuiSpec{
-		home: home,
-		args: []string{"--source", checkout(t, home)},
-		steps: []tuiStep{
-			{wait: catalogSubtitle, send: "2"},
-			{wait: "Link your shared instructions into each harness.", send: "v"},
-			{wait: "(no shared skills found)", send: "q"},
-		},
+		home:  home,
+		args:  []string{"link"},
+		steps: []tuiStep{{wait: "Link plan:", send: "\x1b"}},
 	})
 	if result.exitCode != 0 {
 		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
 	}
-	result.assertContains(t,
-		"(no shared skills found)",
-		"Add <skill-name>/SKILL.md",
-		"No supported harnesses were detected.",
-		"No changes made.",
-	)
-	// The CLI no longer appends a duplicate plain-text empty-state line.
-	result.assertNotContains(t, "No shared skills found at")
-}
-
-func TestEmptyInstructionsViewIsRecoverable(t *testing.T) {
-	requirePython(t)
-	home := t.TempDir()
-	writeSource(t, home)
-
-	result := runTUI(t, tuiSpec{
-		home: home,
-		args: []string{"--source", checkout(t, home)},
-		steps: []tuiStep{
-			{wait: catalogSubtitle, send: "2"},
-			{wait: "(none detected)", send: "q"},
-		},
-	})
-	if result.exitCode != 0 {
-		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
-	}
-	result.assertContains(t,
-		"(none detected)",
-		"No supported harnesses were detected.",
-		"Use --all",
-		"No changes made.",
-	)
-}
-
-func TestLinkCancelAfterSetupUsesLinkCopy(t *testing.T) {
-	home := t.TempDir()
-
-	result := runTUI(t, tuiSpec{
-		home: home,
-		args: []string{"link"},
-		steps: []tuiStep{
-			{wait: "Create a blank AGENTS.global.md", send: "2"},
-			{wait: "Link plan:", send: "\x1b"},
-		},
-	})
-	if result.exitCode != 0 {
-		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
-	}
-	result.assertContains(t,
-		fmt.Sprintf("Created blank instructions file: %s", sourceFilePath(home)),
-		"Link plan:",
-		"Cancelled. No links were changed.",
-	)
-	result.assertNotContains(t, "Cancelled. No changes made.")
+	result.assertContains(t, "Link plan:", "Cancelled. No changes made.")
 	for _, target := range allTargets(home) {
 		if _, err := os.Lstat(target); err == nil {
 			t.Errorf("%s exists after a cancelled link review", target)
 		}
 	}
+}
+
+func TestBrokenStoreIsRecoverable(t *testing.T) {
+	requirePython(t)
+	home := t.TempDir()
+	writeSource(t, home)
+	alpha := writeSkill(t, home, "alpha")
+	// An installed item missing from the store breaks the Harnesses tab;
+	// the Catalog tab still works.
+	if err := os.RemoveAll(alpha); err != nil {
+		t.Fatal(err)
+	}
+
+	result := runTUI(t, tuiSpec{
+		home: home,
+		args: []string{"--all", "--source", checkout(t, home)},
+		steps: []tuiStep{
+			{wait: catalogSubtitle, send: "2"},
+			{wait: "Cannot prepare this view.", send: "1"},
+			{wait: catalogSubtitle, send: "q"},
+		},
+	})
+	if result.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
+	}
+	result.assertContains(t, "installed item is missing from the store", "No changes made.")
+}
+
+func TestNothingInstalledIsRecoverable(t *testing.T) {
+	requirePython(t)
+	home := t.TempDir()
+
+	result := runTUI(t, tuiSpec{
+		home: home,
+		args: []string{"--source", checkout(t, home)},
+		steps: []tuiStep{
+			{wait: catalogSubtitle, send: "2"},
+			{wait: "Nothing installed in", send: "\rq"},
+		},
+	})
+	if result.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
+	}
+	result.assertContains(t, "Nothing installed in ~/.global-agents.", "No changes made.")
+}
+
+func TestNoHarnessesIsRecoverable(t *testing.T) {
+	requirePython(t)
+	home := t.TempDir()
+	writeSource(t, home)
+
+	result := runTUI(t, tuiSpec{
+		home: home,
+		args: []string{"--source", checkout(t, home)},
+		steps: []tuiStep{
+			{wait: catalogSubtitle, send: "2"},
+			{wait: "Use --all", send: "q"},
+		},
+	})
+	if result.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
+	}
+	result.assertContains(t, "No supported harnesses were detected.", "No changes made.")
 }
 
 func TestPipedScriptReachesTabs(t *testing.T) {
@@ -1027,7 +936,7 @@ func TestPipedScriptReachesTabs(t *testing.T) {
 			// ctrl+c is a plain byte, so it is safe to pre-feed on the
 			// script(1) path.
 			{wait: catalogSubtitle, send: "2"},
-			{wait: "Link your shared instructions into each harness.", send: "\x03"},
+			{wait: harnessSubtitle, send: "\x03"},
 		},
 	})
 
@@ -1035,7 +944,7 @@ func TestPipedScriptReachesTabs(t *testing.T) {
 		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
 	}
 	result.assertContains(t,
-		"Link your shared instructions into each harness.",
+		harnessSubtitle,
 		"No changes made.",
 	)
 	if result.cookedChecked && !result.cookedAfter {
@@ -1091,13 +1000,13 @@ func TestTerminalRestoredAfterSignal(t *testing.T) {
 		args:       []string{"--all", "--source", checkout(t, home)},
 		steps:      []tuiStep{{wait: catalogSubtitle, send: "2"}},
 		signal:     "TERM",
-		signalWait: "Link your shared instructions into each harness.",
+		signalWait: harnessSubtitle,
 	})
 
 	if result.exitCode != 0 {
 		t.Errorf("exit code = %d, want 0 (a graceful SIGTERM cancellation)\n--- output ---\n%s", result.exitCode, result.output)
 	}
-	result.assertContains(t, "Link your shared instructions into each harness.", "No changes made.")
+	result.assertContains(t, harnessSubtitle, "No changes made.")
 
 	// The renderer must exit the alternate screen and re-enable the cursor
 	// before the process ends.

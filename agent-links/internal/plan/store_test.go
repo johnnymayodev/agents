@@ -140,7 +140,7 @@ func TestStoreInstall(t *testing.T) {
 	if got := readFile(t, f.ctx.SourceFile); got != "rules v1\n" {
 		t.Errorf("instructions = %q", got)
 	}
-	if got := readFile(t, filepath.Join(f.ctx.SourceSkillsDir, "why", "SKILL.md")); got != "# why v1\n" {
+	if got := readFile(t, filepath.Join(f.ctx.Store, "skills", "global", "why", "SKILL.md")); got != "# why v1\n" {
 		t.Errorf("why = %q", got)
 	}
 	m := f.manifest(t)

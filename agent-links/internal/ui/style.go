@@ -5,10 +5,7 @@ import (
 	"unicode"
 
 	"charm.land/bubbles/v2/help"
-	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
-
-	"github.com/johnnymayodev/agents/agent-links/internal/harness"
 )
 
 // The interactive screens share one look, in the spirit of the Bubble Tea
@@ -114,16 +111,6 @@ func (t theme) rule(inner int) string {
 func (t theme) helpLine(model help.Model, keys help.KeyMap, inner int) string {
 	model.SetWidth(inner)
 	return model.View(keys)
-}
-
-// applyInputStyles paints the textinput prompt with the theme accent while
-// keeping the stock focused/blurred behavior and cursor.
-func applyInputStyles(input *textinput.Model, dark bool) {
-	t := newTheme(dark)
-	styles := textinput.DefaultStyles(dark)
-	styles.Focused.Prompt = t.accent
-	styles.Blurred.Prompt = t.accent
-	input.SetStyles(styles)
 }
 
 // applyHelpStyles paints the key help: keys bold, descriptions and the
@@ -265,121 +252,4 @@ func continuesCluster(prev, r rune, regional int) bool {
 
 func isRegionalIndicator(r rune) bool {
 	return r >= 0x1f1e6 && r <= 0x1f1ff
-}
-
-// renderHarnessTable draws the select step's table: a bold header, a faint
-// rule, the ❯ cursor column, a green ✓ for selected harnesses, installed /
-// not found badges, and the linked path. The row under the cursor becomes
-// one purple bar, following the table example's cursor treatment. Style
-// sequences wrap whole cells, so plain substrings (harness names, badges)
-// stay contiguous in the view.
-func renderHarnessTable(t theme, harnesses []harness.Harness, ctx harness.Context, selected map[string]bool, cursor, inner int) (string, error) {
-	type row struct {
-		h         harness.Harness
-		installed bool
-		selected  bool
-		path      string
-	}
-	rows := make([]row, 0, len(harnesses))
-	for _, h := range harnesses {
-		installed, err := harness.IsInstalled(h, ctx)
-		if err != nil {
-			return "", err
-		}
-		rows = append(rows, row{
-			h:         h,
-			installed: installed,
-			selected:  selected[h.ID],
-			path:      harness.DisplayPath(h.Target, ctx.Home),
-		})
-	}
-
-	nameWidth := cellWidth("Harness")
-	for _, r := range rows {
-		if width := cellWidth(r.h.Name); width > nameWidth {
-			nameWidth = width
-		}
-	}
-	const (
-		lead           = 5  // "❯ ✓  "
-		installedWidth = 11 // "● installed" and "○ not found"
-		minPathWidth   = 12
-	)
-	showInstalled := inner >= lead+nameWidth+1+installedWidth
-	showPath := false
-	pathWidth := 0
-	if showInstalled {
-		pathWidth = inner - (lead + nameWidth + 1 + installedWidth + 1)
-		showPath = pathWidth >= minPathWidth
-	}
-	tableWidth := lead + nameWidth
-	if showInstalled {
-		tableWidth += 1 + installedWidth
-	}
-	if showPath {
-		tableWidth += 1 + pathWidth
-	}
-
-	headers := strings.Repeat(" ", lead) + padRight("Harness", nameWidth)
-	if showInstalled {
-		headers += " " + padRight("Installed", installedWidth)
-	}
-	if showPath {
-		headers += " Global instructions"
-	}
-	lines := []string{
-		t.bold.Render(headers),
-		t.faint.Render(strings.Repeat("─", tableWidth)),
-	}
-	if len(rows) == 0 {
-		lines = append(lines, t.faint.Render("(none detected)"))
-		return strings.Join(lines, "\n"), nil
-	}
-
-	for i, r := range rows {
-		cursorMark := " "
-		if i == cursor {
-			cursorMark = "❯"
-		}
-		mark := " "
-		if r.selected {
-			mark = "✓"
-		}
-		badge := "○ not found"
-		badgeStyled := t.faint.Render(badge)
-		if r.installed {
-			badge = "● installed"
-			badgeStyled = t.green.Render(badge)
-		}
-		pathText := ""
-		if showPath {
-			pathText = truncateCell(r.path, pathWidth)
-		}
-
-		if i == cursor {
-			line := cursorMark + " " + mark + "  " + padRight(r.h.Name, nameWidth)
-			if showInstalled {
-				line += " " + badge
-			}
-			if showPath {
-				line += " " + pathText
-			}
-			lines = append(lines, t.bar.Render(padRight(line, inner)))
-			continue
-		}
-
-		markCell := " "
-		if r.selected {
-			markCell = t.green.Render("✓")
-		}
-		line := cursorMark + " " + markCell + "  " + padRight(r.h.Name, nameWidth)
-		if showInstalled {
-			line += " " + padRight(badgeStyled, installedWidth)
-		}
-		if showPath {
-			line += " " + t.faint.Render(pathText)
-		}
-		lines = append(lines, line)
-	}
-	return strings.Join(lines, "\n"), nil
 }

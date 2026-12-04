@@ -1,4 +1,4 @@
-Shared skills: {{HOME}}/.global-agents/skills/global
+Skills in ~/.global-agents
 
 ┌──┬─────────────┬─────────────┬───────┬────────┬──────────┬────┬─────┬──────┬──────────────┬───────────┬─────────────┐
 │  │ Skill       │ Claude Code │ Codex │ Cursor │ OpenCode │ Pi │ OMP │ Grok │ Hermes Agent │ Muse Code │ Antigravity │

@@ -228,3 +228,83 @@ func TestHasLocalEdits(t *testing.T) {
 		t.Errorf("HasLocalEdits on a missing item = %v, %v; want true", edited, err)
 	}
 }
+
+func install(t *testing.T, dir string, ids ...string) {
+	t.Helper()
+	m, err := LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		path, err := ItemPath(dir, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == InstructionsID {
+			writeFile(t, path, "# instructions\n", 0o644)
+		} else {
+			writeSkill(t, path)
+		}
+		m.Items = append(m.Items, Entry{ID: id, Source: "local:/src", Hash: mustHash(t, path)})
+	}
+	if err := SaveManifest(dir, m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadInstalled(t *testing.T) {
+	dir := t.TempDir()
+	install(t, dir, "skills/go/zeta", InstructionsID, "skills/global/alpha")
+	// A hand-made skill is not installed.
+	writeSkill(t, filepath.Join(dir, "skills", "global", "manual"))
+
+	got, err := LoadInstalled(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Instructions {
+		t.Error("Instructions = false, want true")
+	}
+	var names []string
+	for _, s := range got.Skills {
+		names = append(names, s.Name+"="+s.SourceDir)
+	}
+	want := []string{
+		"alpha=" + filepath.Join(dir, "skills", "global", "alpha"),
+		"zeta=" + filepath.Join(dir, "skills", "go", "zeta"),
+	}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Errorf("Skills = %v, want %v", names, want)
+	}
+}
+
+func TestLoadInstalledEmpty(t *testing.T) {
+	got, err := LoadInstalled(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Instructions || len(got.Skills) != 0 {
+		t.Errorf("LoadInstalled = %+v, want nothing", got)
+	}
+}
+
+func TestLoadInstalledMissingItem(t *testing.T) {
+	dir := t.TempDir()
+	install(t, dir, "skills/go/gone")
+	if err := os.RemoveAll(filepath.Join(dir, "skills", "go", "gone")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadInstalled(dir)
+	if err == nil || !strings.Contains(err.Error(), "installed item is missing from the store: skills/go/gone") {
+		t.Errorf("err = %v, want a missing-item error", err)
+	}
+}
+
+func TestLoadInstalledDuplicateName(t *testing.T) {
+	dir := t.TempDir()
+	install(t, dir, "skills/global/dup", "skills/go/dup")
+	_, err := LoadInstalled(dir)
+	if err == nil || !strings.Contains(err.Error(), `two installed skills are named "dup": skills/global/dup and skills/go/dup`) {
+		t.Errorf("err = %v, want a duplicate-name error", err)
+	}
+}

@@ -11,10 +11,6 @@ func TestBuildContextSkillsPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
-	if ctx.SourceSkillsDir != "/home/user/.global-agents/skills/global" {
-		t.Errorf("SourceSkillsDir = %q", ctx.SourceSkillsDir)
-	}
-
 	want := map[string]string{
 		"opencode":    "/home/user/.config/opencode/skills",
 		"codex":       "/home/user/.agents/skills",
@@ -150,17 +146,15 @@ func TestMuseFollowsXDGConfigHome(t *testing.T) {
 	})
 }
 
-func TestVisibleSkillsCountsManagedLinks(t *testing.T) {
+func TestVisibleSkillsShowsInstalledHarnessesOnly(t *testing.T) {
 	home := t.TempDir()
 	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("BuildContext: %v", err)
 	}
-	source := filepath.Join(ctx.SourceSkillsDir, "git-release")
+	// A managed skill link alone does not make a harness visible.
+	source := filepath.Join(ctx.Store, "skills", "global", "git-release")
 	if err := os.MkdirAll(source, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("# git\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	codexSkills := filepath.Join(home, ".agents", "skills")
@@ -175,8 +169,8 @@ func TestVisibleSkillsCountsManagedLinks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VisibleSkills: %v", err)
 	}
-	if len(visible) != 1 || visible[0].ID != "codex" {
-		t.Fatalf("VisibleSkills = %v, want only codex", visible)
+	if len(visible) != 0 {
+		t.Fatalf("VisibleSkills = %v, want none", visible)
 	}
 
 	all, err := VisibleSkills(ctx, true)
@@ -185,65 +179,6 @@ func TestVisibleSkillsCountsManagedLinks(t *testing.T) {
 	}
 	if len(all) != len(ctx.Harnesses) {
 		t.Fatalf("VisibleSkills(all) = %d harnesses, want %d", len(all), len(ctx.Harnesses))
-	}
-}
-
-func TestVisibleSkillsCountsRelativeManagedLinks(t *testing.T) {
-	home := t.TempDir()
-	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir(), "")
-	if err != nil {
-		t.Fatalf("BuildContext: %v", err)
-	}
-	source := filepath.Join(ctx.SourceSkillsDir, "git-release")
-	if err := os.MkdirAll(source, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("# git\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	codexSkills := filepath.Join(home, ".agents", "skills")
-	if err := os.MkdirAll(codexSkills, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// Relative links are resolved against the skills directory before comparing.
-	relative := filepath.Join("..", "..", ".global-agents", "skills", "global", "git-release")
-	if err := os.Symlink(relative, filepath.Join(codexSkills, "git-release")); err != nil {
-		t.Fatal(err)
-	}
-	unrelated := filepath.Join("..", "..", "elsewhere", "git-release")
-	if err := os.Symlink(unrelated, filepath.Join(codexSkills, "other")); err != nil {
-		t.Fatal(err)
-	}
-
-	visible, err := VisibleSkills(ctx, false)
-	if err != nil {
-		t.Fatalf("VisibleSkills: %v", err)
-	}
-	if len(visible) != 1 || visible[0].ID != "codex" {
-		t.Fatalf("VisibleSkills = %v, want only codex", visible)
-	}
-}
-
-func TestVisibleSkillsIgnoresUnrelatedLinks(t *testing.T) {
-	home := t.TempDir()
-	ctx, err := BuildContext(lookupFrom(map[string]string{"HOME": home, "PATH": ""}), t.TempDir(), "")
-	if err != nil {
-		t.Fatalf("BuildContext: %v", err)
-	}
-	dir := filepath.Join(home, ".agents", "skills")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(home, "elsewhere"), filepath.Join(dir, "other")); err != nil {
-		t.Fatal(err)
-	}
-
-	visible, err := VisibleSkills(ctx, false)
-	if err != nil {
-		t.Fatalf("VisibleSkills: %v", err)
-	}
-	if len(visible) != 0 {
-		t.Fatalf("VisibleSkills = %v, want none", visible)
 	}
 }
 

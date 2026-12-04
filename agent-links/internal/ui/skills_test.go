@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/help"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/johnnymayodev/agents/agent-links/internal/harness"
@@ -28,7 +29,7 @@ func testMatrix(t *testing.T) (*SkillsMatrix, harness.Context) {
 				Skill:       skill,
 				HarnessID:   h.ID,
 				HarnessName: h.Name,
-				Source:      ctx.SourceSkillsDir + "/" + skill,
+				Source:      ctx.Store + "/skills/global/" + skill,
 				Target:      h.SkillsDir + "/" + skill,
 				State:       harness.Absent,
 			}
@@ -44,21 +45,57 @@ func skillsReview(record *map[string]bool) func(map[string]bool) (Review, bool, 
 			*record = selection
 		}
 		return Review{
-			Text:    "Apply plan:\n  Create these symlinks",
-			Summary: "Confirmation received; applying plan (create 1 symlink(s)).",
-			Apply:   func(io.Writer, io.Writer) error { return nil },
+			Text:  "Apply plan:\n  Create these symlinks",
+			Apply: func(io.Writer, io.Writer) error { return nil },
 		}, true, nil
 	}
 }
 
-func newMatrixWizard(t *testing.T, matrix *SkillsMatrix, ctx harness.Context) *wizard {
+func newMatrixWizard(t *testing.T, matrix *SkillsMatrix, ctx harness.Context) *testWizard {
 	t.Helper()
-	return newWizard(WizardFlow{
-		Ctx:          ctx,
-		Mode:         ModeSkills,
-		Skills:       matrix,
-		SkillsReview: skillsReview(nil),
+	return wrapWizard(WizardFlow{
+		Ctx:    ctx,
+		Matrix: matrix,
+		Review: skillsReview(nil),
 	})
+}
+
+// testWizard drives a wizard the way the Harnesses tab does and reports
+// the end of a step as a quit, so tests can run it like a program.
+type testWizard struct{ *wizard }
+
+func wrapWizard(flow WizardFlow) *testWizard {
+	w := newWizard(flow)
+	w.extraLines = 1 // the wrapped help line
+	return &testWizard{w}
+}
+
+func (m *testWizard) Init() tea.Cmd { return nil }
+
+func (m *testWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		m.setDark(msg.IsDark())
+	case tea.WindowSizeMsg:
+		m.setSize(msg.Width, msg.Height)
+	case tea.KeyPressMsg:
+		m.handleKey(msg)
+		if m.cancelled || m.applied || m.noChanges || m.err != nil {
+			return m, tea.Quit
+		}
+	}
+	return m, nil
+}
+
+func (m *testWizard) View() tea.View {
+	pad, inner := cardLayout(m.width)
+	t := newTheme(m.dark)
+	subtitle, sections := m.content(t, inner)
+	var keys help.KeyMap = harnessKeys{}
+	if m.step == stepReview {
+		keys = reviewKeys{}
+	}
+	return tea.NewView(t.card(pad, inner, subtitle, sections, wrappedHelp(m.help, keys, inner)))
 }
 
 func keyRight() tea.KeyPressMsg  { return tea.KeyPressMsg{Code: tea.KeyRight} }
@@ -178,7 +215,7 @@ func TestMatrixScrollingReachesEveryCell(t *testing.T) {
 func TestMatrixReviewAndBack(t *testing.T) {
 	matrix, ctx := testMatrix(t)
 	var reviewed map[string]bool
-	m := newWizard(WizardFlow{Ctx: ctx, Mode: ModeSkills, Skills: matrix, SkillsReview: skillsReview(&reviewed)})
+	m := wrapWizard(WizardFlow{Ctx: ctx, Matrix: matrix, Review: skillsReview(&reviewed)})
 
 	m.Update(keySpace())
 	_, cmd := m.Update(keyEnter())
@@ -202,8 +239,8 @@ func TestMatrixReviewAndBack(t *testing.T) {
 
 	_, cmd = m.Update(keyEsc())
 	assertQuits(t, cmd)
-	if result := m.result(); !result.Cancelled {
-		t.Fatalf("result = %+v, want cancelled", result)
+	if !m.cancelled {
+		t.Fatal("esc on the matrix did not cancel")
 	}
 }
 
@@ -213,12 +250,11 @@ func TestReviewScrolling(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		lines = append(lines, fmt.Sprintf("line %02d", i))
 	}
-	m := newWizard(WizardFlow{
+	m := wrapWizard(WizardFlow{
 		Ctx:    ctx,
-		Mode:   ModeSkills,
-		Skills: matrix,
-		SkillsReview: func(map[string]bool) (Review, bool, error) {
-			return Review{Text: strings.Join(lines, "\n"), Summary: "applied", Apply: func(io.Writer, io.Writer) error { return nil }}, true, nil
+		Matrix: matrix,
+		Review: func(map[string]bool) (Review, bool, error) {
+			return Review{Text: strings.Join(lines, "\n"), Apply: func(io.Writer, io.Writer) error { return nil }}, true, nil
 		},
 	})
 	m.Update(keySpace())
@@ -255,12 +291,11 @@ func TestReviewScrolling(t *testing.T) {
 
 func TestReviewLinesCacheInvalidates(t *testing.T) {
 	matrix, ctx := testMatrix(t)
-	m := newWizard(WizardFlow{
+	m := wrapWizard(WizardFlow{
 		Ctx:    ctx,
-		Mode:   ModeSkills,
-		Skills: matrix,
-		SkillsReview: func(map[string]bool) (Review, bool, error) {
-			return Review{Text: "first plan line\nsecond plan line", Summary: "applied", Apply: func(io.Writer, io.Writer) error { return nil }}, true, nil
+		Matrix: matrix,
+		Review: func(map[string]bool) (Review, bool, error) {
+			return Review{Text: "first plan line\nsecond plan line", Apply: func(io.Writer, io.Writer) error { return nil }}, true, nil
 		},
 	})
 	m.Update(keySpace())
@@ -301,12 +336,11 @@ func TestReviewLinesCacheInvalidates(t *testing.T) {
 
 func TestReviewScrollClamps(t *testing.T) {
 	matrix, ctx := testMatrix(t)
-	m := newWizard(WizardFlow{
+	m := wrapWizard(WizardFlow{
 		Ctx:    ctx,
-		Mode:   ModeSkills,
-		Skills: matrix,
-		SkillsReview: func(map[string]bool) (Review, bool, error) {
-			return Review{Text: "only one line", Summary: "applied", Apply: func(io.Writer, io.Writer) error { return nil }}, true, nil
+		Matrix: matrix,
+		Review: func(map[string]bool) (Review, bool, error) {
+			return Review{Text: "only one line", Apply: func(io.Writer, io.Writer) error { return nil }}, true, nil
 		},
 	})
 	m.Update(keySpace())
@@ -321,7 +355,7 @@ func TestMatrixHelp(t *testing.T) {
 	matrix, ctx := testMatrix(t)
 	m := newMatrixWizard(t, matrix, ctx)
 	short := viewText(m)
-	for _, want := range []string{"space toggle", "enter review", "esc cancel", "? more"} {
+	for _, want := range []string{"space toggle", "enter review", "q quit", "? more"} {
 		if !strings.Contains(short, want) {
 			t.Errorf("short help missing %q:\n%s", want, short)
 		}
@@ -352,7 +386,7 @@ func TestSkillsTable(t *testing.T) {
 		t.Fatalf("RenderSkillsTable: %v", err)
 	}
 	for _, want := range []string{
-		"Shared skills: " + ctx.SourceSkillsDir,
+		"Skills in " + harness.DisplayPath(ctx.Store, ctx.Home),
 		"alpha",
 		"beta",
 		"✓",
@@ -374,7 +408,7 @@ func TestSkillsTableEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderSkillsTable: %v", err)
 	}
-	if !strings.Contains(table, "(no shared skills)") || !strings.Contains(table, "Shared skills:") {
+	if !strings.Contains(table, "(no shared skills)") || !strings.Contains(table, "Skills in ~/.global-agents") {
 		t.Errorf("empty table = %q", table)
 	}
 }

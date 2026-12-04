@@ -36,16 +36,17 @@ func TestConfiguredStoreIsUsed(t *testing.T) {
 	if err := config.Save(config.Path(filepath.Join(home, ".config")), config.Config{Store: store}); err != nil {
 		t.Fatal(err)
 	}
-	mustMkdirAll(t, filepath.Join(store, harness.SourceSkillsDirName, "git-release"))
-	mustWriteFile(t, filepath.Join(store, harness.SourceSkillsDirName, "git-release", "SKILL.md"), "# git-release\n")
+	mustMkdirAll(t, filepath.Join(store, "skills", "global", "git-release"))
+	mustWriteFile(t, filepath.Join(store, "skills", "global", "git-release", "SKILL.md"), "# git-release\n")
+	installIn(t, store, "skills/global/git-release")
 	mustMkdirAll(t, filepath.Join(home, ".claude", "skills"))
-	mustSymlink(t, filepath.Join(store, harness.SourceSkillsDirName, "git-release"), filepath.Join(home, ".claude", "skills", "git-release"))
+	mustSymlink(t, filepath.Join(store, "skills", "global", "git-release"), filepath.Join(home, ".claude", "skills", "git-release"))
 
 	code, stdout, stderr := runList(t, home, "skills", "--list")
 	if code != 0 {
 		t.Fatalf("exit code = %d; stderr:\n%s", code, stderr)
 	}
-	if !strings.Contains(stdout, "Shared skills: "+filepath.Join(store, harness.SourceSkillsDirName)) {
+	if !strings.Contains(stdout, "Skills in "+store) {
 		t.Errorf("stdout does not name the configured store:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "git-release") || !strings.Contains(stdout, "managed") {

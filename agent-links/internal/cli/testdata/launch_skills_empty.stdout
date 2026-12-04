@@ -1,4 +1,4 @@
 What do you want to manage?
-Choose: [1] global instructions (AGENTS.global.md)  [2] global skills (SKILL.md)  [q] cancel: No shared skills found at ~/.global-agents/skills/global.
-Add <skill-name>/SKILL.md (plus any supporting files), then rerun agent-links.
+Choose: [1] instructions (AGENTS.global.md)  [2] skills  [q] cancel: No skills installed in ~/.global-agents.
+Download skills with agent-links catalog.
 No changes made.
