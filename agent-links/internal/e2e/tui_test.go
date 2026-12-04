@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/johnnymayodev/agents/agent-links/internal/config"
 	"github.com/johnnymayodev/agents/agent-links/internal/store"
 )
 
@@ -552,11 +553,12 @@ func allTargets(home string) []string {
 
 // --- tests -------------------------------------------------------------
 
-// catalogSubtitle marks the Catalog tab, where bare agent-links starts, and
-// harnessSubtitle the Harnesses tab.
+// catalogSubtitle marks the Catalog tab, where bare agent-links starts,
+// harnessSubtitle the Harnesses tab, and settingsSubtitle the Settings tab.
 const (
-	catalogSubtitle = "Download, update, or delete items in your store."
-	harnessSubtitle = "Link your instructions and skills into each harness."
+	catalogSubtitle  = "Download, update, or delete items in your store."
+	harnessSubtitle  = "Link your instructions and skills into each harness."
+	settingsSubtitle = "Choose where your store lives and which repository the Catalog uses."
 )
 
 // checkout creates an empty agents checkout for --source, so launches never
@@ -647,14 +649,54 @@ func TestTabSwitching(t *testing.T) {
 			{wait: catalogSubtitle, send: "\t"},
 			{wait: harnessSubtitle, send: "\x1b[Z"},
 			{wait: catalogSubtitle, send: "2"},
-			{wait: harnessSubtitle, send: "1"},
+			{wait: harnessSubtitle, send: "3"},
+			{wait: settingsSubtitle, send: "1"},
 			{wait: catalogSubtitle, send: "q"},
 		},
 	})
 	if result.exitCode != 0 {
 		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
 	}
-	result.assertContains(t, "[Catalog]", "[Harnesses]", "No changes made.")
+	result.assertContains(t, "[Catalog]", "[Harnesses]", "[Settings]", "No changes made.")
+}
+
+func TestSettingsMovesStore(t *testing.T) {
+	requirePython(t)
+	home := t.TempDir()
+	source := writeSource(t, home)
+	target := filepath.Join(home, ".claude", "CLAUDE.md")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(source, target); err != nil {
+		t.Fatal(err)
+	}
+
+	result := runTUI(t, tuiSpec{
+		home: home,
+		args: []string{"--source", checkout(t, home)},
+		steps: []tuiStep{
+			{wait: catalogSubtitle, send: "3"},
+			{wait: settingsSubtitle, send: "\r"},
+			{wait: "cancel", send: "\x15~/moved\r"},
+			{wait: "Settings plan:", send: "\r"},
+			{wait: "Applied.", send: "x"},
+			{wait: "Store  ~/moved", send: "q"},
+		},
+	})
+	if result.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0\n--- output ---\n%s", result.exitCode, result.output)
+	}
+	result.assertContains(t, "moved ~/.global-agents to ~/moved", "repointed ~/.claude/CLAUDE.md")
+
+	moved := filepath.Join(home, "moved", "AGENTS.global.md")
+	if link, err := os.Readlink(target); err != nil || link != moved {
+		t.Errorf("target symlink = %q, %v; want %s", link, err, moved)
+	}
+	cfg, err := config.Load(config.Path(filepath.Join(home, ".config")))
+	if err != nil || cfg.Store != filepath.Join(home, "moved") {
+		t.Errorf("saved config = %+v, %v", cfg, err)
+	}
 }
 
 func TestReviewCtrlCAsksBeforeQuitting(t *testing.T) {

@@ -288,16 +288,26 @@ func launchFlowPlain(ctx harness.Context, p ui.Prompter, showAll bool) error {
 	}
 }
 
-// launchFlowTUI runs the Catalog and Harnesses tabs, starting on start. A
-// local source opens before the program starts; a repository downloads in
-// the background. A bad source is an error before the program starts.
+// launchFlowTUI runs the Catalog, Harnesses, and Settings tabs, starting on
+// start. A local source opens before the program starts; a repository
+// downloads in the background. A bad source is an error before the program
+// starts.
 func launchFlowTUI(ctx harness.Context, p ui.Prompter, showAll bool, opts Options, cfg config.Config, flags sourceFlags, start ui.Tab) error {
+	state := &tuiState{
+		ctx:        ctx,
+		cfg:        cfg,
+		configPath: config.Path(harness.ConfigHome(opts.LookupEnv, ctx.Home)),
+		opts:       opts,
+		flags:      flags,
+	}
 	catalogFlow := ui.CatalogFlow{
 		Store: harness.DisplayPath(ctx.Store, ctx.Home),
 		Entries: func(src *catalog.Source) ([]ui.CatalogEntry, error) {
-			return catalogEntries(ctx, src)
+			return catalogEntries(state.ctx, src)
 		},
-		Review: storeReview(ctx),
+		Review: func(src *catalog.Source, req ui.CatalogRequest) (ui.Review, bool, error) {
+			return storeReview(state.ctx)(src, req)
+		},
 	}
 	if flags.hasSource {
 		src, err := localSource(opts, flags.source)
@@ -313,6 +323,10 @@ func launchFlowTUI(ctx harness.Context, p ui.Prompter, showAll bool, opts Option
 		}
 		catalogFlow.Where = repo.String()
 		catalogFlow.Fetch = func() (*catalog.Source, error) {
+			repo, err := sourceRepo(state.cfg, flags)
+			if err != nil {
+				return nil, err
+			}
 			src, err := fetchRepo(opts, repo)
 			var offline offlineError
 			if errors.As(err, &offline) {
@@ -330,9 +344,10 @@ func launchFlowTUI(ctx harness.Context, p ui.Prompter, showAll bool, opts Option
 		Catalog: catalogFlow,
 		Entries: entries,
 		Harnesses: func() ui.WizardFlow {
-			return harnessesFlow(ctx, showAll)
+			return harnessesFlow(state.ctx, showAll)
 		},
-		Start: start,
+		Settings: state.settingsFlow,
+		Start:    start,
 	}, p.TTY)
 	if err != nil {
 		return err

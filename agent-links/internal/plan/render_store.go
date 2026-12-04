@@ -72,3 +72,30 @@ func RenderStorePlan(p StorePlan, ctx harness.Context) string {
 	lines = append(lines, "  Only items recorded in the store manifest are overwritten or deleted.")
 	return joinLines(lines)
 }
+
+// RenderMovePlan renders a store path change. configPath is where the new
+// path is saved.
+func RenderMovePlan(p MovePlan, ctx harness.Context, configPath string) string {
+	display := func(path string) string { return harness.DisplayPath(path, ctx.Home) }
+	lines := []string{"Settings plan:"}
+	switch {
+	case p.Switch != "":
+		lines = append(lines,
+			"  Use "+display(p.To)+" as the store.",
+			"  "+display(p.From)+" is "+p.Switch+"; it stays where it is, and links into it are left alone.")
+	case p.Exists:
+		lines = append(lines,
+			"  Move the store: "+display(p.From)+" → "+display(p.To),
+			"  Across filesystems, the store is copied and checked, and the old copy is removed last.")
+	default:
+		lines = append(lines, "  "+display(p.From)+" does not exist; there is nothing to move.")
+	}
+	if len(p.Links) > 0 {
+		lines = append(lines, "  Repoint these symlinks into the new store:")
+		for _, link := range p.Links {
+			lines = append(lines, "    "+display(link.Target)+" → "+display(link.To))
+		}
+	}
+	lines = append(lines, "  Save the store path in "+configPath)
+	return joinLines(lines)
+}

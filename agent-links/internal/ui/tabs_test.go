@@ -193,7 +193,7 @@ func TestCatalogReviewApplyAndReload(t *testing.T) {
 	}
 
 	press(m, keyDown(), keyDown(), keySpace(), keyRune('U'), keyEnter())
-	if m.screen != screenCatalogReview || !strings.Contains(viewText(m), "Store plan: ~/.global-agents") {
+	if m.screen != screenReview || !strings.Contains(viewText(m), "Store plan: ~/.global-agents") {
 		t.Fatalf("screen = %v, want the review:\n%s", m.screen, viewText(m))
 	}
 	got := rec.requests[0]

@@ -308,3 +308,32 @@ func TestLoadInstalledDuplicateName(t *testing.T) {
 		t.Errorf("err = %v, want a duplicate-name error", err)
 	}
 }
+
+func TestUnusable(t *testing.T) {
+	root := t.TempDir()
+	plain := filepath.Join(root, "plain")
+	writeFile(t, filepath.Join(plain, ManifestName), `{"items":[]}`, 0o644)
+	clone := filepath.Join(root, "clone")
+	if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(clone, link); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ dir, want string }{
+		{filepath.Join(root, "missing"), ""},
+		{plain, ""},
+		{clone, "a git clone"},
+		{link, "a symlink"},
+	} {
+		got, err := Unusable(tc.dir)
+		if err != nil {
+			t.Fatalf("Unusable(%s): %v", tc.dir, err)
+		}
+		if got != tc.want {
+			t.Errorf("Unusable(%s) = %q, want %q", filepath.Base(tc.dir), got, tc.want)
+		}
+	}
+}

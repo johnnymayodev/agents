@@ -248,3 +248,25 @@ func LoadInstalled(storeDir string) (Installed, error) {
 	sort.Slice(installed.Skills, func(i, j int) bool { return installed.Skills[i].Name < installed.Skills[j].Name })
 	return installed, nil
 }
+
+// Unusable reports why storeDir should not be used as a managed store: "a
+// symlink" when it is one, "a git clone" when it holds .git, and "" when
+// neither (including when it does not exist).
+func Unusable(storeDir string) (string, error) {
+	info, err := os.Lstat(storeDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return "a symlink", nil
+	}
+	if _, err := os.Lstat(filepath.Join(storeDir, ".git")); err == nil {
+		return "a git clone", nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return "", nil
+}

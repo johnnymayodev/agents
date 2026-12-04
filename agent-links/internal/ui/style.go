@@ -5,6 +5,7 @@ import (
 	"unicode"
 
 	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
 )
 
@@ -111,6 +112,16 @@ func (t theme) rule(inner int) string {
 func (t theme) helpLine(model help.Model, keys help.KeyMap, inner int) string {
 	model.SetWidth(inner)
 	return model.View(keys)
+}
+
+// applyInputStyles paints the textinput prompt with the theme accent while
+// keeping the stock focused/blurred behavior and cursor.
+func applyInputStyles(input *textinput.Model, dark bool) {
+	t := newTheme(dark)
+	styles := textinput.DefaultStyles(dark)
+	styles.Focused.Prompt = t.accent
+	styles.Blurred.Prompt = t.accent
+	input.SetStyles(styles)
 }
 
 // applyHelpStyles paints the key help: keys bold, descriptions and the

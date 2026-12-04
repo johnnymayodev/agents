@@ -8,14 +8,16 @@ import (
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/johnnymayodev/agents/agent-links/internal/catalog"
 )
 
 // The tabbed program behind bare agent-links: a Catalog tab that downloads,
-// updates, and deletes store items, and a Harnesses tab that hosts the
-// item-by-harness matrix. Every reviewed plan is applied inside
+// updates, and deletes store items, a Harnesses tab that hosts the
+// item-by-harness matrix, and a Settings tab for the store path and the
+// source repository. Every reviewed plan is applied inside
 // the program, which then shows the result and returns to the refreshed tab.
 
 // Tab identifies one tab; the order is the tab bar's order.
@@ -26,9 +28,11 @@ const (
 	TabCatalog Tab = iota
 	// TabHarnesses links installed items into harnesses.
 	TabHarnesses
+	// TabSettings changes the store path and the source repository.
+	TabSettings
 )
 
-var tabNames = []string{"Catalog", "Harnesses"}
+var tabNames = []string{"Catalog", "Harnesses", "Settings"}
 
 // CatalogEntry is one row of the Catalog tab.
 type CatalogEntry struct {
@@ -78,6 +82,9 @@ type TabsFlow struct {
 	// Harnesses builds the Harnesses tab. It runs at start and after every
 	// apply, so the tab always shows the current links.
 	Harnesses func() WizardFlow
+	// Settings builds the Settings tab. It runs at start and after every
+	// apply.
+	Settings func() SettingsFlow
 	// Start is the tab shown first.
 	Start Tab
 }
@@ -106,7 +113,7 @@ func RunTabs(flow TabsFlow, input io.Reader) (TabsResult, error) {
 var (
 	keyTabNext   = key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next"))
 	keyTabPrev   = key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "previous"))
-	keyTabJump   = key.NewBinding(key.WithKeys("1", "2"), key.WithHelp("1/2", "jump"))
+	keyTabJump   = key.NewBinding(key.WithKeys("1", "2", "3"), key.WithHelp("1-3", "jump"))
 	keyQuitTabs  = key.NewBinding(key.WithKeys("q", "esc", "ctrl+c"), key.WithHelp("q", "quit"))
 	keyReset     = key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "reset"))
 	keyUpdate    = key.NewBinding(key.WithKeys("u"), key.WithHelp("u", "update"))
@@ -172,6 +179,7 @@ const (
 
 // catalogLoadedMsg carries the background download's result.
 type catalogLoadedMsg struct {
+	where   string // the source it downloaded; a stale download is ignored
 	src     *catalog.Source
 	entries []CatalogEntry
 	offline error // the download failed
@@ -183,7 +191,7 @@ type tabsScreen int
 
 const (
 	screenTab tabsScreen = iota
-	screenCatalogReview
+	screenReview
 	screenResult
 )
 
@@ -211,6 +219,13 @@ type tabsModel struct {
 	// Harnesses tab.
 	harness *wizard
 
+	// Settings tab.
+	settings    SettingsFlow
+	settingsRow int
+	editing     bool
+	input       textinput.Model
+	inputErr    string
+
 	result       string
 	resultFailed bool
 
@@ -236,6 +251,12 @@ func newTabs(flow TabsFlow) *tabsModel {
 		marks:   make(map[string]mark),
 	}
 	m.harness = m.newHarness()
+	if flow.Settings != nil {
+		m.settings = flow.Settings()
+	}
+	m.input = textinput.New()
+	m.input.Prompt = ""
+	applyInputStyles(&m.input, m.dark)
 	applyHelpStyles(&m.help, m.dark)
 	return m
 }
@@ -257,15 +278,20 @@ func (m *tabsModel) Init() tea.Cmd {
 	if !m.loading {
 		return tea.RequestBackgroundColor
 	}
-	fetch, entries := m.flow.Catalog.Fetch, m.flow.Catalog.Entries
-	return tea.Batch(tea.RequestBackgroundColor, func() tea.Msg {
+	return tea.Batch(tea.RequestBackgroundColor, m.fetch())
+}
+
+// fetch downloads the Catalog source in the background.
+func (m *tabsModel) fetch() tea.Cmd {
+	fetch, entries, where := m.flow.Catalog.Fetch, m.flow.Catalog.Entries, m.flow.Catalog.Where
+	return func() tea.Msg {
 		src, err := fetch()
 		if err != nil {
-			return catalogLoadedMsg{offline: err}
+			return catalogLoadedMsg{where: where, offline: err}
 		}
 		rows, err := entries(src)
-		return catalogLoadedMsg{src: src, entries: rows, err: err}
-	})
+		return catalogLoadedMsg{where: where, src: src, entries: rows, err: err}
+	}
 }
 
 func (m *tabsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -273,6 +299,7 @@ func (m *tabsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
 		applyHelpStyles(&m.help, m.dark)
+		applyInputStyles(&m.input, m.dark)
 		m.harness.setDark(m.dark)
 		return m, nil
 	case tea.WindowSizeMsg:
@@ -285,6 +312,9 @@ func (m *tabsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.harness.setSize(msg.Width, msg.Height)
 		return m, nil
 	case catalogLoadedMsg:
+		if msg.where != m.flow.Catalog.Where {
+			return m, nil
+		}
 		m.loading = false
 		m.offline = msg.offline
 		m.listErr = msg.err
@@ -306,15 +336,20 @@ func (m *tabsModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.status = ""
 
 	if m.screen == screenResult {
-		m.reload()
 		m.screen = screenTab
-		return m, nil
+		return m, m.reload()
 	}
-	if m.screen == screenCatalogReview {
-		return m.updateCatalogReview(msg, armed)
+	if m.screen == screenReview {
+		return m.updateReview(msg, armed)
+	}
+	if m.tab == TabSettings && m.editing {
+		if msg.String() == "ctrl+c" {
+			return m.requestQuit(armed)
+		}
+		return m.updateSettingsInput(msg)
 	}
 
-	atTop := m.tab == TabCatalog || m.harness.step != stepReview
+	atTop := m.tab != TabHarnesses || m.harness.step != stepReview
 	if atTop {
 		switch {
 		case key.Matches(msg, keyQuitTabs):
@@ -327,18 +362,24 @@ func (m *tabsModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m.switchTab(Tab(msg.String()[0] - '1'))
 		}
 	}
-	if m.tab == TabCatalog {
+	switch m.tab {
+	case TabCatalog:
 		return m.updateCatalog(msg)
+	case TabSettings:
+		return m.updateSettings(msg)
 	}
 	return m.updateHarness(msg, armed, atTop)
 }
 
 // pending reports whether the current tab has unapplied changes.
 func (m *tabsModel) pending() bool {
-	if m.tab == TabCatalog {
+	switch m.tab {
+	case TabCatalog:
 		return len(m.marks) > 0
+	case TabHarnesses:
+		return m.harness.pending()
 	}
-	return m.harness.pending()
+	return false
 }
 
 func (m *tabsModel) requestQuit(armed bool) (tea.Model, tea.Cmd) {
@@ -459,11 +500,12 @@ func (m *tabsModel) reviewCatalog() (tea.Model, tea.Cmd) {
 	}
 	m.review = review
 	m.reviewOffset = 0
-	m.screen = screenCatalogReview
+	m.screen = screenReview
 	return m, nil
 }
 
-func (m *tabsModel) updateCatalogReview(msg tea.KeyPressMsg, armed bool) (tea.Model, tea.Cmd) {
+// updateReview handles the Catalog and Settings review screen.
+func (m *tabsModel) updateReview(msg tea.KeyPressMsg, armed bool) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, keyApply):
 		m.apply(m.review)
@@ -530,8 +572,24 @@ func (m *tabsModel) apply(review Review) {
 	m.screen = screenResult
 }
 
-// reload refreshes both tabs after an apply and drops pending changes.
-func (m *tabsModel) reload() {
+// reload refreshes every tab after an apply and drops pending changes. When
+// the Catalog's source changed, it starts downloading the new one.
+func (m *tabsModel) reload() tea.Cmd {
+	var cmd tea.Cmd
+	if m.flow.Settings != nil {
+		m.settings = m.flow.Settings()
+		m.flow.Catalog.Store = m.settings.Store
+		if m.flow.Catalog.Fetch != nil && m.settings.Where != "" && m.settings.Where != m.flow.Catalog.Where {
+			m.flow.Catalog.Where = m.settings.Where
+			m.src, m.offline, m.listErr = nil, nil, nil
+			m.loading = true
+			cmd = m.fetch()
+			if m.flow.Catalog.Entries != nil {
+				m.entries, m.listErr = m.flow.Catalog.Entries(nil)
+			}
+		}
+	}
+
 	m.marks = make(map[string]mark)
 	if m.flow.Catalog.Entries != nil && !m.loading && m.listErr == nil {
 		entries, err := m.flow.Catalog.Entries(m.src)
@@ -549,6 +607,7 @@ func (m *tabsModel) reload() {
 	m.harness = m.newHarness()
 	m.harness.matrixRow, m.harness.matrixCol = old.matrixRow, old.matrixCol
 	m.harness.help.ShowAll = old.help.ShowAll
+	return cmd
 }
 
 func (m *tabsModel) reviewLines() []string {
@@ -573,7 +632,7 @@ func (m *tabsModel) View() tea.View {
 		}
 		sections = []string{t.plan.Width(inner).Render(m.result)}
 		keys = resultKeys{}
-	case m.screen == screenCatalogReview:
+	case m.screen == screenReview:
 		subtitle = "Review and confirm."
 		lines := m.reviewLines()
 		sections = reviewWindow(t, lines, m.reviewOffset, reviewVisibleHeight(m.height-1, len(lines)))
@@ -582,6 +641,13 @@ func (m *tabsModel) View() tea.View {
 		subtitle = "Download, update, or delete items in your store."
 		sections = m.catalogSections(t, inner)
 		keys = catalogKeys{}
+	case m.tab == TabSettings:
+		subtitle = "Choose where your store lives and which repository the Catalog uses."
+		sections = m.settingsSections(t, inner)
+		keys = settingsKeys{}
+		if m.editing {
+			keys = editKeys{}
+		}
 	default:
 		subtitle, sections = m.harness.content(t, inner)
 		hm = m.harness.help
