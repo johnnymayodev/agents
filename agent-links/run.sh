@@ -22,7 +22,7 @@ set -eu
 # checkout has no committed binary for this machine, it downloads as above.
 
 repository=johnnymayodev/agents
-version=0.5.4
+version=0.6.0
 
 os=$(uname -s)
 machine=$(uname -m)
