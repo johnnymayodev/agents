@@ -174,6 +174,7 @@ exit "${ASSET_EXIT:-0}"
 
 type fixture struct {
 	t        *testing.T
+	runSh    string // a copy of run.sh outside any checkout
 	tempDir  string
 	binDir   string
 	homeDir  string
@@ -212,6 +213,8 @@ func newFixture(t *testing.T) *fixture {
 			t.Fatalf("create %s: %v", dir, err)
 		}
 	}
+	f.runSh = filepath.Join(tempDir, "runner", "run.sh")
+	f.copyRunSh(f.runSh)
 	f.writeExecutable(filepath.Join(f.binDir, "curl"), curlStub)
 	f.writeExecutable(filepath.Join(f.binDir, "uname"), unameStub)
 	if err := os.WriteFile(f.assetSrc, []byte(assetStub), 0o644); err != nil {
@@ -328,6 +331,19 @@ func unameMachine(goarch string) string {
 	return "x86_64"
 }
 
+// copyRunSh copies run.sh to path, creating its directory.
+func (f *fixture) copyRunSh(path string) {
+	f.t.Helper()
+	script, err := os.ReadFile(runSh)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	f.writeExecutable(path, string(script))
+}
+
 func (f *fixture) writeExecutable(path, contents string) {
 	f.t.Helper()
 	if err := os.WriteFile(path, []byte(contents), 0o755); err != nil {
@@ -366,7 +382,7 @@ func (f *fixture) run(args []string, overrides map[string]string, dir string) re
 	if dir == "" {
 		dir = f.tempDir
 	}
-	cmd := exec.Command("bash", append([]string{runSh}, args...)...)
+	cmd := exec.Command("bash", append([]string{f.runSh}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = f.envWith(overrides)
 	var stdout, stderr bytes.Buffer
@@ -1184,7 +1200,7 @@ func TestCacheWorksUnderDash(t *testing.T) {
 	}
 	f.resetDownloads()
 
-	cmd := exec.Command(dash, runSh)
+	cmd := exec.Command(dash, f.runSh)
 	cmd.Dir = f.tempDir
 	cmd.Env = f.envWith(map[string]string{"CURL_FAIL": "1"})
 	var stdout, stderr bytes.Buffer
@@ -1207,7 +1223,7 @@ func TestCachePreservesCallerUmask(t *testing.T) {
 	f.withChecksum("agent-links-" + hostTarget())
 	umaskCapture := filepath.Join(f.tempDir, "asset-umask")
 	wrapper := filepath.Join(f.tempDir, "umask-wrapper")
-	f.writeExecutable(wrapper, "#!/bin/sh\numask 022\nexec bash "+shellQuote(runSh)+" \"$@\"\n")
+	f.writeExecutable(wrapper, "#!/bin/sh\numask 022\nexec bash "+shellQuote(f.runSh)+" \"$@\"\n")
 
 	cmd := exec.Command(wrapper)
 	cmd.Dir = f.tempDir
@@ -1365,4 +1381,117 @@ func pickScriptForm() func(command, transcript string) []string {
 // shellQuote wraps s in single quotes for POSIX shells.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// checkout lays out <tempDir>/checkout/agent-links with run.sh and a
+// committed stub binary for this machine listed in bin/checksums.txt. It
+// returns the checkout root and the binary's path.
+func (f *fixture) checkout() (string, string) {
+	f.t.Helper()
+	root := filepath.Join(f.tempDir, "checkout")
+	f.copyRunSh(filepath.Join(root, "agent-links", "run.sh"))
+	binary := filepath.Join(root, "agent-links", "bin", "agent-links-"+hostTarget())
+	if err := os.MkdirAll(filepath.Dir(binary), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	f.writeExecutable(binary, assetStub)
+	// run.sh resolves its own directory with cd -P (/var is /private/var on
+	// macOS).
+	resolved, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(assetStub))
+	line := hex.EncodeToString(sum[:]) + "  agent-links-" + hostTarget() + "\n"
+	if err := os.WriteFile(filepath.Join(root, "agent-links", "bin", "checksums.txt"), []byte(line), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+	return root, resolved
+}
+
+// assertNoDownloads checks that curl never ran.
+func (f *fixture) assertNoDownloads() {
+	f.t.Helper()
+	if _, err := os.Stat(f.curlURLs); !errors.Is(err, os.ErrNotExist) {
+		f.t.Errorf("curl ran: %v\n%s", err, f.readCapture(f.curlURLs))
+	}
+}
+
+// runIn runs script (relative to dir) through bash.
+func (f *fixture) runIn(dir, script string, args []string, overrides map[string]string) result {
+	f.t.Helper()
+	cmd := exec.Command("bash", append([]string{script}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = f.envWith(overrides)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return result{status: exitStatus(err), stdout: stdout.String(), stderr: stderr.String()}
+}
+
+func TestCheckoutRunsCommittedBinary(t *testing.T) {
+	requireHashTool(t)
+	f := newFixture(t)
+	root, binary := f.checkout()
+
+	got := f.runIn(root, "./agent-links/run.sh", []string{"catalog", "--list"}, map[string]string{"CURL_FAIL": "1"})
+	if got.status != 0 {
+		t.Fatalf("status = %d, stderr:\n%s", got.status, got.stderr)
+	}
+	if exe := strings.TrimSpace(f.readCapture(f.assetExe)); exe != binary {
+		t.Errorf("executed %s, want the committed %s", exe, binary)
+	}
+	if args := f.readCapture(f.argsPath); args != "catalog\n--list\n" {
+		t.Errorf("args = %q, want them forwarded unchanged", args)
+	}
+	f.assertNoDownloads()
+	if _, err := os.Stat(f.cacheLeaf()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("checkout mode created the cache: %v", err)
+	}
+}
+
+func TestCheckoutRejectsModifiedBinary(t *testing.T) {
+	requireHashTool(t)
+	f := newFixture(t)
+	root, binary := f.checkout()
+	f.writeExecutable(binary, assetStub+"# modified\n")
+
+	got := f.runIn(root, "agent-links/run.sh", nil, nil)
+	if got.status != 1 {
+		t.Fatalf("status = %d, want 1; stderr:\n%s", got.status, got.stderr)
+	}
+	if !strings.Contains(got.stderr, "checksum verification failed for "+binary) ||
+		!strings.Contains(got.stderr, "refusing to run a modified committed binary") {
+		t.Errorf("stderr:\n%s", got.stderr)
+	}
+	if _, err := os.Stat(f.assetExe); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the modified binary was executed")
+	}
+	f.assertNoDownloads()
+}
+
+func TestCheckoutWithoutBinaryDownloads(t *testing.T) {
+	requireHashTool(t)
+	f := newFixture(t)
+	f.withChecksum("agent-links-" + hostTarget())
+	root, binary := f.checkout()
+	if err := os.Remove(binary); err != nil {
+		t.Fatal(err)
+	}
+
+	got := f.runIn(root, "agent-links/run.sh", nil, nil)
+	if got.status != 0 {
+		t.Fatalf("status = %d, stderr:\n%s", got.status, got.stderr)
+	}
+	want := "warning: this checkout has no committed agent-links-" + hostTarget() + "; downloading release v" + version
+	if !strings.Contains(got.stderr, want) {
+		t.Errorf("stderr missing %q:\n%s", want, got.stderr)
+	}
+	if exe := strings.TrimSpace(f.readCapture(f.assetExe)); exe != f.cacheAsset() {
+		t.Errorf("executed %s, want the downloaded %s", exe, f.cacheAsset())
+	}
+	if calls := f.downloadCalls(); calls != 2 {
+		t.Errorf("downloads = %d, want 2", calls)
+	}
 }

@@ -21,10 +21,12 @@ import (
 const fetchTimeout = 30 * time.Second
 
 // sourceFlags are the --repo and --source options. Both are only valid for
-// bare agent-links and catalog.
+// bare agent-links and catalog. fromCheckout marks a source that was not
+// given but found from the executable's path (see checkoutOf).
 type sourceFlags struct {
 	repo, source       string
 	hasRepo, hasSource bool
+	fromCheckout       bool
 }
 
 func (f sourceFlags) any() bool { return f.hasRepo || f.hasSource }
@@ -147,6 +149,26 @@ func fetchRepo(opts Options, repo catalog.Repo) (*catalog.Source, error) {
 		return nil, offlineError{err}
 	}
 	return src, nil
+}
+
+// checkoutOf returns the agents checkout that holds exe as a committed
+// binary, at <checkout>/agent-links/bin/<name>, when that checkout has both
+// the instructions file and skills/.
+func checkoutOf(exe string) (string, bool) {
+	if exe == "" {
+		return "", false
+	}
+	bin := filepath.Dir(exe)
+	if filepath.Base(bin) != "bin" || filepath.Base(filepath.Dir(bin)) != "agent-links" {
+		return "", false
+	}
+	root := filepath.Dir(filepath.Dir(bin))
+	for _, name := range []string{harness.SourceFileName, "skills"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			return "", false
+		}
+	}
+	return root, true
 }
 
 func isCheckout(path string) bool {

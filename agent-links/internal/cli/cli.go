@@ -57,6 +57,11 @@ type Options struct {
 	// not close a caller-supplied TTY.
 	TTY *os.File
 
+	// Executable is the running binary's resolved path. When it is a
+	// committed binary inside a checkout, that checkout is the source unless
+	// --source or --repo is given. Run fills it; "" disables the lookup.
+	Executable string
+
 	// HTTPClient and CodeloadURL override how repository tarballs are
 	// downloaded; tests point them at a local server. Nil and "" mean a
 	// client with a 30-second timeout and catalog.CodeloadURL.
@@ -79,6 +84,11 @@ func Run(args []string) int {
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
 		Interactive: interactive,
+	}
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			opts.Executable = resolved
+		}
 	}
 	if interactive {
 		// Bubble Tea's cancel reader picks its macOS kqueue path when the
@@ -121,6 +131,11 @@ func RunWith(args []string, opts Options) int {
 	if flags.any() && !acceptsSourceFlags(args) {
 		fmt.Fprintln(opts.Stderr, usage)
 		return 2
+	}
+	if !flags.any() {
+		if root, ok := checkoutOf(opts.Executable); ok {
+			flags = sourceFlags{source: root, hasSource: true, fromCheckout: true}
+		}
 	}
 
 	home, err := harness.ResolveHome(opts.LookupEnv)

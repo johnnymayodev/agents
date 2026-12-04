@@ -153,3 +153,10 @@ func TestSettingsRepoReview(t *testing.T) {
 		t.Error("Where did not follow the saved repo")
 	}
 }
+
+func TestSettingsNoteForCheckout(t *testing.T) {
+	s := settingsState(t, sourceFlags{hasSource: true, source: "/src/agents", fromCheckout: true})
+	if note := s.settingsFlow().Note; note != "This run reads items from the checkout at /src/agents; the saved repo applies to later runs." {
+		t.Errorf("note = %q", note)
+	}
+}

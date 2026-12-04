@@ -15,6 +15,11 @@ set -eu
 # runs need no network. The cached asset is re-verified on every run. The CLI
 # runs with the caller's arguments, working directory, environment, and umask.
 # No runtime, PATH change, or installation is required.
+#
+# Run as a file inside a checkout (./agent-links/run.sh), it instead verifies
+# the committed bin/agent-links-<target> against bin/checksums.txt and runs it
+# with no network; that binary reads items from its own checkout. When the
+# checkout has no committed binary for this machine, it downloads as above.
 
 repository=johnnymayodev/agents
 version=0.5.4
@@ -46,6 +51,21 @@ fi
 
 asset="agent-links-$target"
 base_url="https://github.com/${repository}/releases/download/v${version}"
+
+# checkout_bin is the bin/ directory of the checkout this script runs from,
+# when it runs as a file next to committed binaries. Piped into a shell, $0
+# is the shell, so it stays empty.
+checkout_bin=""
+case "$0" in
+  run.sh | */run.sh)
+    if [ -f "$0" ]; then
+      script_dir=$(CDPATH='' cd -P "$(dirname "$0")" && pwd) || script_dir=""
+      if [ -n "$script_dir" ] && [ -f "$script_dir/bin/checksums.txt" ]; then
+        checkout_bin="$script_dir/bin"
+      fi
+    fi
+    ;;
+esac
 
 work_dir=""
 temp_asset=""
@@ -217,12 +237,34 @@ claim_temp_files() {
   fi
 }
 
+asset_path=""
+if [ -n "$checkout_bin" ]; then
+  expected=$(cache_checksum "$checkout_bin/checksums.txt")
+  if [ -f "$checkout_bin/$asset" ] && [ -n "$expected" ]; then
+    actual=$(sha256 "$checkout_bin/$asset")
+    if [ "$actual" != "$expected" ]; then
+      printf 'error: checksum verification failed for %s\n' "$checkout_bin/$asset" >&2
+      printf 'expected: %s\n' "$expected" >&2
+      printf 'actual:   %s\n' "$actual" >&2
+      printf 'refusing to run a modified committed binary\n' >&2
+      exit 1
+    fi
+    asset_path="$checkout_bin/$asset"
+  else
+    printf 'warning: this checkout has no committed %s; downloading release v%s\n' "$asset" "$version" >&2
+  fi
+fi
+
 cache_leaf=""
 cache_asset=""
 cache_sums=""
-prepare_cache || true
+if [ -z "$asset_path" ]; then
+  prepare_cache || true
+fi
 
-if [ -n "$cache_leaf" ] && cache_entry_valid; then
+if [ -n "$asset_path" ]; then
+  : # the checkout's committed binary
+elif [ -n "$cache_leaf" ] && cache_entry_valid; then
   asset_path=$cache_asset
 else
   if ! command -v curl >/dev/null 2>&1; then

@@ -40,6 +40,8 @@ func (s *tuiState) settingsFlow() ui.SettingsFlow {
 		flow.Warning = fmt.Sprintf("%s is %s. Choose a different store path.", flow.Store, kind)
 	}
 	switch {
+	case s.flags.fromCheckout:
+		flow.Note = "This run reads items from the checkout at " + s.flags.source + "; the saved repo applies to later runs."
 	case s.flags.hasSource:
 		flow.Note = "This run uses --source " + s.flags.source + "; the saved repo applies to later runs."
 	case s.flags.hasRepo:
