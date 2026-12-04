@@ -8,9 +8,8 @@ the tool that links them into every harness.
 | Path                                       | What it is                                                                  |
 | ------------------------------------------ | --------------------------------------------------------------------------- |
 | [`AGENTS.global.md`](AGENTS.global.md)     | My global instructions for every agent and harness                          |
-| [`skills/global/`](skills/global)          | Global skills, one `<name>/SKILL.md` directory each, installed everywhere   |
-| [`skills/`](skills)                        | Other skill groups (for example per language or service), not installed globally |
-| [`agent-links/`](agent-links)              | Go CLI/TUI that symlinks the instructions and skills into each harness      |
+| [`skills/`](skills)                        | Skills grouped by folder (`global`, languages, services), one `<group>/<name>/SKILL.md` each |
+| [`agent-links/`](agent-links)              | Go CLI/TUI that downloads the instructions and skills and symlinks them into each harness |
 | [`AGENTS.md`](AGENTS.md)                   | Instructions for agents working on this repository                         |
 
 The global instructions are deliberately not named `AGENTS.md`, so agents
@@ -21,22 +20,38 @@ This repository merges the former `AGENTS.md`, `SKILLS.md`, and
 
 ## Setup
 
-Clone the repository as the shared source directory that `agent-links` reads:
+Run `agent-links`. No install and no Go:
 
 ```sh
-git clone https://github.com/johnnymayodev/agents.git ~/.global-agents
+curl -fsSL https://raw.githubusercontent.com/johnnymayodev/agents/main/agent-links/run.sh | bash
 ```
 
-Already keep it somewhere else? Symlink it instead:
+It opens on the **Catalog** tab, which lists `AGENTS.global.md` and every
+skill in this repository. Turn items on to download them into your store
+(`~/.global-agents`), then turn them on per harness in the **Harnesses** tab.
+The Catalog marks items with newer content in the repository; update them
+there. The **Settings** tab changes the store path or reads from a fork.
+
+Or work from a clone. Keep it anywhere except the store path:
 
 ```sh
-ln -s /path/to/agents ~/.global-agents
+git clone https://github.com/johnnymayodev/agents.git
 ```
 
-Then run `agent-links` to link `AGENTS.global.md` and the global skills into
-your harnesses. See [`agent-links/README.md`](agent-links/README.md) for
-installation, commands, and supported harnesses. To update, `git pull` in the
-checkout. The links point into it, so changes apply right away.
+```sh
+cd agents
+```
+
+```sh
+./agent-links/run.sh
+```
+
+From a clone, `run.sh` runs the committed binary for your machine with no
+network, and the Catalog reads items from the clone. After a `git pull`,
+update the changed items in the Catalog.
+
+See [`agent-links/README.md`](agent-links/README.md) for installation,
+commands, the config file, and supported harnesses.
 
 ### Without agent-links
 
