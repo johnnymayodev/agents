@@ -78,18 +78,6 @@ func assertQuits(t *testing.T, cmd tea.Cmd) {
 	}
 }
 
-// assertNotQuit fails when cmd exits the program; other commands (the setup
-// input's cursor blink) are expected and safe to run.
-func assertNotQuit(t *testing.T, cmd tea.Cmd) {
-	t.Helper()
-	if cmd == nil {
-		return
-	}
-	if _, ok := cmd().(tea.QuitMsg); ok {
-		t.Fatal("unexpected quit")
-	}
-}
-
 func TestWizardAdaptsToBackgroundColor(t *testing.T) {
 	matrix, ctx := testMatrix(t)
 	m := newMatrixWizard(t, matrix, ctx)

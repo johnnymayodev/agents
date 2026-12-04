@@ -264,7 +264,6 @@ func (m *wizard) handleKey(msg tea.KeyPressMsg) {
 // cancel asks the host to quit without changes.
 func (m *wizard) cancel() {
 	m.cancelled = true
-	return
 }
 
 // Hints shown on the recoverable screens.
@@ -323,7 +322,6 @@ func (m *wizard) updateMatrix(msg tea.KeyPressMsg) {
 	case key.Matches(msg, keyHelp):
 		m.help.ShowAll = !m.help.ShowAll
 	}
-	return
 }
 
 func (m *wizard) toggleMatrixCell() {
@@ -365,7 +363,6 @@ func (m *wizard) startReview(review Review, ok bool, err error) {
 	m.review = review
 	m.reviewOffset = 0
 	m.step = stepReview
-	return
 }
 
 func (m *wizard) updateReview(msg tea.KeyPressMsg) {
@@ -382,7 +379,6 @@ func (m *wizard) updateReview(msg tea.KeyPressMsg) {
 		lines := len(m.reviewLines())
 		m.reviewOffset = scrollReview(msg, m.reviewOffset, lines, reviewVisibleHeight(m.height-m.extraLines, lines))
 	}
-	return
 }
 
 // updateError shows the preparation error.
@@ -393,7 +389,6 @@ func (m *wizard) updateError(msg tea.KeyPressMsg) {
 	case key.Matches(msg, keyHelp):
 		m.help.ShowAll = !m.help.ShowAll
 	}
-	return
 }
 
 // reviewVisibleHeight is how many lines of a total-line plan a review shows in

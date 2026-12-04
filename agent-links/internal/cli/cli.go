@@ -422,7 +422,7 @@ func harnessesFlow(ctx harness.Context, showAll bool) ui.WizardFlow {
 
 // errInstructionsMissing is the error for instruction commands when the
 // instructions are not installed.
-var errInstructionsMissing = errors.New("AGENTS.global.md is not in the store. Download it with agent-links catalog.")
+var errInstructionsMissing = errors.New("AGENTS.global.md is not in the store; download it with agent-links catalog")
 
 // requireInstructions fails unless the manifest lists the instructions.
 func requireInstructions(ctx harness.Context, missing error) error {
