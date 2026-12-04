@@ -20,7 +20,7 @@ AGENTS.global.md                 the global instructions (content, not instructi
 skills/<group>/<name>/SKILL.md   skills grouped by folder (global, languages, systems, services)
 agent-links/                     Go CLI/TUI that downloads the items and symlinks them into harnesses
 agent-links/bin/                 release binaries and checksums.txt, committed by the release workflow
-.github/                         CI, release, and Dependabot config for agent-links
+.github/                         CI and release workflows for agent-links
 .gitattributes                   marks the committed binaries as binary and generated
 ```
 
